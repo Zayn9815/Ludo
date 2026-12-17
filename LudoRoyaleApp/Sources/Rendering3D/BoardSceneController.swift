@@ -409,7 +409,7 @@ final class BoardSceneController {
             blockadeShields.removeValue(forKey: globalIdx)
         }
 
-        for (globalIdx, ownerSeat) in blockades {
+        for (globalIdx, _) in blockades {
             let norm = BoardMath.outerTrackCoords[globalIdx].normalizedCenter
             let pos = worldPosition(from: norm)
 

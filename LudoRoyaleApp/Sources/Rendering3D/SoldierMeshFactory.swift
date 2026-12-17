@@ -325,7 +325,7 @@ enum SoldierMeshFactory {
         }
 
         if interactive {
-            let shape = ShapeResource.generateCylinder(height: 0.09, radius: 0.036)
+            let shape = ShapeResource.generateCapsule(height: 0.09, radius: 0.036)
                 .offsetBy(translation: SIMD3<Float>(0, 0.042, 0))
             root.components.set(CollisionComponent(shapes: [shape]))
             root.components.set(InputTargetComponent(allowedInputTypes: .all))
