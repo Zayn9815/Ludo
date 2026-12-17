@@ -5,6 +5,7 @@ import LudoCore
 enum ActiveSheetDestination: Identifiable, Equatable {
     case matchSetup(PlayMode, RuleVariant)
     case vault
+    case profile
     case settings(inMatch: Bool)
     case logs
 
@@ -12,17 +13,19 @@ enum ActiveSheetDestination: Identifiable, Equatable {
         switch self {
         case .matchSetup(let mode, let variant): return "setup_\(mode.rawValue)_\(variant.rawValue)"
         case .vault: return "vault"
+        case .profile: return "profile"
         case .settings(let inMatch): return "settings_\(inMatch)"
         case .logs: return "logs"
         }
     }
 }
 
-/// Root app coordinator managing Lobby <-> Live Match routing, modal sheets, and `AppLogger` lifecycle events.
+/// Root app coordinator managing Lobby <-> Live Match routing, Offline Profile, modal sheets, and `AppLogger` lifecycle events.
 @MainActor
 @Observable
 final class AppCoordinator {
     let settings = SettingsStore()
+    let profileStore = OfflineProfileStore()
     let audio = AudioHapticsEngine()
 
     var activeMatchViewModel: MatchViewModel?
@@ -47,6 +50,7 @@ final class AppCoordinator {
         let vm = MatchViewModel(
             initialState: state,
             settings: settings,
+            profileStore: profileStore,
             audio: audio
         )
         activeMatchViewModel = vm
@@ -62,6 +66,7 @@ final class AppCoordinator {
         let vm = MatchViewModel(
             initialState: saved,
             settings: settings,
+            profileStore: profileStore,
             audio: audio
         )
         activeMatchViewModel = vm

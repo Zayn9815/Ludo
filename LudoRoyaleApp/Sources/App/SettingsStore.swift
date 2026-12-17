@@ -68,7 +68,7 @@ final class SettingsStore {
 
         let defaults = UserDefaults.standard
         self.soundEnabled = defaults.object(forKey: Keys.soundEnabled) as? Bool ?? true
-        self.musicEnabled = defaults.object(forKey: Keys.musicEnabled) as? Bool ?? true
+        self.musicEnabled = defaults.object(forKey: Keys.musicEnabled) as? Bool ?? false
         self.hapticsEnabled = defaults.object(forKey: Keys.hapticsEnabled) as? Bool ?? true
         self.smartAutoMove = defaults.object(forKey: Keys.smartAutoMove) as? Bool ?? true
 

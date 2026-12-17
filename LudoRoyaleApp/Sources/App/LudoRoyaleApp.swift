@@ -72,6 +72,8 @@ private struct RootContainerView: View {
                 EmptyView()
             case .vault:
                 VaultView(coordinator: coordinator)
+            case .profile:
+                ProfileStatsSheet(coordinator: coordinator)
             case .settings(let inMatch):
                 SettingsView(coordinator: coordinator, isInMatch: inMatch)
             case .logs:

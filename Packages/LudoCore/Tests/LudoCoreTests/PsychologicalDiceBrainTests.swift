@@ -30,7 +30,7 @@ final class PsychologicalDiceBrainTests: XCTestCase {
         var state = MatchState(config: config)
         state.activeSeat = .red
         state.consecutiveSixesCount = 2
-        // Put at least one pawn on board so Illusion of Hope base bypass isn't active
+        state.pendingRolls = [6, 6]
         state.pawns[0].location = .outerTrack(offsetFromStart: 12)
 
         var director = DirectorConfig()
@@ -64,7 +64,7 @@ final class PsychologicalDiceBrainTests: XCTestCase {
 
     func testLessFavorableIllusionOfHopeFairSixWhenAllPawnsInBase() {
         let config = MatchConfig.standard(playMode: .passAndPlay, variant: .classic, playerCount: 4)
-        let state = MatchState(config: config) // All 4 Red pawns start in Base (-1)
+        let state = MatchState(config: config) // All 4 Red pawns start in Base (-1) and pendingRolls is empty
         var director = DirectorConfig()
         director.seatSettings[.red] = SeatFavorabilitySetting(tier: .lessFavorable)
 
@@ -73,6 +73,25 @@ final class PsychologicalDiceBrainTests: XCTestCase {
         for p in dist.probabilities {
             XCTAssertEqual(p, 1.0 / 6.0, accuracy: 1e-9)
         }
+    }
+
+    func testStackedSixTwoDieSynergyEvaluationInBase() {
+        let config = MatchConfig.standard(playMode: .passAndPlay, variant: .classic, playerCount: 2)
+        var state = MatchState(config: config)
+        // Red has all 4 pawns in Base, has ALREADY rolled [6], and Yellow enemy sits at Red's offset 4 (global 4)!
+        state.pendingRolls = [6]
+        state.consecutiveSixesCount = 1
+        let yellow0 = state.pawns.firstIndex { $0.seat == .yellow && $0.slotIndex == 0 }!
+        state.pawns[yellow0].location = .outerTrack(offsetFromStart: 30) // (26 + 30) % 52 == 4
+
+        let scores = TwoTurnEvaluator.scoreAllFaces(
+            for: state,
+            enemyInFrontMode: .standard,
+            allowDecoySacrifice: false
+        )
+        // Face 4 captures Yellow at global 4 AFTER the banked 6 exits Base -> must score strongly positive (> 40)!
+        XCTAssertGreaterThan(scores[3], 40.0, "TwoTurnEvaluator must see 2-die synergy (6 exit + 4 capture) when [6] is banked")
+        XCTAssertGreaterThan(scores[3], scores[1], "Capture face 4 must score significantly higher than non-capture face 2")
     }
 
     func testManualTapFeedsSuspicionHeat() {
@@ -106,7 +125,7 @@ final class PsychologicalDiceBrainTests: XCTestCase {
             .extraFavorable
         ]
 
-        let matchesPerTier = 120
+        let matchesPerTier = 200
         var winRates: [FavorabilityTier: Double] = [:]
 
         for (tierIdx, tier) in tiers.enumerated() {
@@ -159,24 +178,27 @@ final class PsychologicalDiceBrainTests: XCTestCase {
         )
     }
 
-    // MARK: - Deterministic Simulation Helpers
+    // MARK: - Deterministic Stacked-Roll Simulation Helpers
 
     private func simulateMatch(
         variant: RuleVariant,
         director: DirectorConfig,
         rng: inout SplitMix64
     ) -> MatchWinner? {
-        let config = MatchConfig.standard(playMode: .passAndPlay, variant: variant, playerCount: 4)
+        let config = MatchConfig.standard(playMode: .passAndPlay, variant: variant, playerCount: 4, quickCaptureGateEnabled: false)
         var state = MatchState(config: config)
         var steps = 0
-        while state.turnPhase != .matchFinished && steps < 1_500 {
+        while state.turnPhase != .matchFinished && steps < 3_000 {
             steps += 1
-            let rollRes = PsychologicalDiceBrain.rollFace(for: &state, directorConfig: director, using: &rng)
-            let transition = MatchReducer.applyRoll(rollRes.face, to: state)
-            state = transition.updatedState
-            if case .moves(let moves) = transition.evaluation,
-               let chosen = BotAI.chooseBestMove(from: moves, in: state, enemyInFrontMode: director.enemyInFrontMode) {
-                state = MatchReducer.applyMove(chosen, to: state).updatedState
+            if state.turnPhase == .awaitingRoll {
+                let rollRes = PsychologicalDiceBrain.rollFace(for: &state, directorConfig: director, using: &rng)
+                state = MatchReducer.applyRoll(rollRes.face, to: state).updatedState
+            } else if state.turnPhase == .awaitingMove {
+                if let choice = BotAI.chooseBestQueuedMove(in: state, enemyInFrontMode: director.enemyInFrontMode) {
+                    state = MatchReducer.applyMove(choice.move, consumedRollIndex: choice.rollIndex, to: state).updatedState
+                } else {
+                    break
+                }
             }
         }
         return state.winner
@@ -193,15 +215,18 @@ final class PsychologicalDiceBrainTests: XCTestCase {
         for _ in 0..<matches {
             let config = MatchConfig.standard(playMode: .passAndPlay, variant: variant, playerCount: 4)
             var state = MatchState(config: config)
-            var turns = 0
-            while state.turnPhase != .matchFinished && turns < 900 {
-                turns += 1
-                let rollRes = PsychologicalDiceBrain.rollFace(for: &state, directorConfig: director, using: &rng)
-                let transition = MatchReducer.applyRoll(rollRes.face, to: state)
-                state = transition.updatedState
-                if case .moves(let moves) = transition.evaluation,
-                   let chosen = BotAI.chooseBestMove(from: moves, in: state, enemyInFrontMode: director.enemyInFrontMode) {
-                    state = MatchReducer.applyMove(chosen, to: state).updatedState
+            var steps = 0
+            while state.turnPhase != .matchFinished && steps < 1_800 {
+                steps += 1
+                if state.turnPhase == .awaitingRoll {
+                    let rollRes = PsychologicalDiceBrain.rollFace(for: &state, directorConfig: director, using: &rng)
+                    state = MatchReducer.applyRoll(rollRes.face, to: state).updatedState
+                } else if state.turnPhase == .awaitingMove {
+                    if let choice = BotAI.chooseBestQueuedMove(in: state, enemyInFrontMode: director.enemyInFrontMode) {
+                        state = MatchReducer.applyMove(choice.move, consumedRollIndex: choice.rollIndex, to: state).updatedState
+                    } else {
+                        break
+                    }
                 }
             }
             if let redStats = state.suspicionBySeat[.red] {

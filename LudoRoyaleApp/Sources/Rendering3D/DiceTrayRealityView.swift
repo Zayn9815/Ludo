@@ -3,6 +3,16 @@ import UIKit
 import RealityKit
 import LudoCore
 
+/// Reports each active corner's `75x66 pt` Dice Pod slot frame in `"MatchRootSpace"` so a single
+/// persistent, pre-warmed `DiceTrayRealityView` floats smoothly to the active corner without ever unmounting `RealityView`.
+struct CornerDiceSlotFramesKey: PreferenceKey {
+    static let defaultValue: [Seat: CGRect] = [:]
+
+    static func reduce(value: inout [Seat: CGRect], nextValue: () -> [Seat: CGRect]) {
+        value.merge(nextValue()) { _, latest in latest }
+    }
+}
+
 /// Speech-bubble container shape matching Ludo Star's per-corner Dice Pod (`IMG_1406`, `IMG_1409`–`IMG_1412`),
 /// with a triangular pointer aimed left or right toward the corner player's circular avatar.
 struct LudoStarSpeechPodShape: Shape {
@@ -34,12 +44,13 @@ struct LudoStarSpeechPodShape: Shape {
     }
 }
 
-/// Owns the active player's 3D RealityKit Dice Pod scene.
-/// Strongly retains its `EventSubscription` and tears down cleanly when the turn moves to the next corner.
+/// Owns the persistent, pre-warmed 3D RealityKit Dice Pod scene for the entire match lifecycle.
+/// Strongly retains its `EventSubscription` and never unmounts during turn changes or `Tap 0` roll starts.
 @MainActor
 final class DiceTraySceneController {
     let rootAnchor = AnchorEntity(world: .zero)
     private var dieEntity: ModelEntity?
+    private var shadowEntity: ModelEntity?
     private var activeDiceTheme: DiceTheme?
     private var isBuilt = false
     private var updateSubscription: EventSubscription?
@@ -53,23 +64,39 @@ final class DiceTraySceneController {
         }
         isBuilt = true
 
-        // Crisp close-up camera filling the corner Dice Pod cleanly so pips and 3D tumble read effortlessly
+        // Precision 26° close-up framing so the beveled 0.16m die fills ~80% of the pod interior at rest
+        // without clipping top corners during Stage 1 hops.
         let camera = PerspectiveCamera()
-        camera.camera.fieldOfViewInDegrees = 34
-        camera.look(at: SIMD3(0, 0.085, 0), from: SIMD3(0, 0.48, 0.16), relativeTo: nil)
+        camera.camera.fieldOfViewInDegrees = 26.0
+        camera.look(at: SIMD3(0, 0.082, 0), from: SIMD3(0, 0.60, 0.125), relativeTo: nil)
         rootAnchor.addChild(camera)
 
         let keyLight = DirectionalLight()
         keyLight.light.color = .white
-        keyLight.light.intensity = 2600
-        keyLight.look(at: .zero, from: SIMD3(-0.35, 0.95, 0.45), relativeTo: nil)
+        keyLight.light.intensity = 3100
+        keyLight.look(at: SIMD3(0, 0.08, 0), from: SIMD3(-0.38, 1.05, 0.48), relativeTo: nil)
         rootAnchor.addChild(keyLight)
 
         let fillLight = DirectionalLight()
-        fillLight.light.color = UIColor(red: 0.90, green: 0.94, blue: 1.0, alpha: 1.0)
-        fillLight.light.intensity = 1350
-        fillLight.look(at: .zero, from: SIMD3(0.45, 0.75, -0.40), relativeTo: nil)
+        fillLight.light.color = UIColor(red: 0.92, green: 0.95, blue: 1.0, alpha: 1.0)
+        fillLight.light.intensity = 1700
+        fillLight.look(at: SIMD3(0, 0.08, 0), from: SIMD3(0.48, 0.85, -0.35), relativeTo: nil)
         rootAnchor.addChild(fillLight)
+
+        let rimLight = DirectionalLight()
+        rimLight.light.color = UIColor(red: 1.0, green: 0.92, blue: 0.74, alpha: 1.0)
+        rimLight.light.intensity = 1350
+        rimLight.look(at: SIMD3(0, 0.08, 0), from: SIMD3(0.0, 0.55, -0.85), relativeTo: nil)
+        rootAnchor.addChild(rimLight)
+
+        // Dynamic soft contact shadow disc beneath the 3D die
+        let shadowMesh = MeshResource.generateCylinder(height: 0.001, radius: 0.092)
+        var shadowMat = UnlitMaterial(color: UIColor.black.withAlphaComponent(0.42))
+        shadowMat.blending = .transparent(opacity: .init(floatLiteral: 0.42))
+        let shadow = ModelEntity(mesh: shadowMesh, materials: [shadowMat])
+        shadow.position = SIMD3(0, 0.001, 0)
+        rootAnchor.addChild(shadow)
+        shadowEntity = shadow
 
         if let dieMesh = DiceTextureAtlasBuilder.sharedBeveledMesh() {
             let die = ModelEntity(mesh: dieMesh, materials: [DiceTextureAtlasBuilder.makeDiceMaterial(for: diceTheme)])
@@ -90,6 +117,13 @@ final class DiceTraySceneController {
         let sample = animator.tick()
         dieEntity?.position = sample.position
         dieEntity?.orientation = sample.orientation
+
+        if let shadow = shadowEntity {
+            let lift = max(0.0, sample.position.y - 0.08)
+            let shrink = max(0.62, 1.0 - lift * 3.8)
+            shadow.position = SIMD3(sample.position.x * 0.85, 0.001, sample.position.z * 0.85)
+            shadow.scale = SIMD3(shrink, 1.0, shrink)
+        }
     }
 
     func applyTheme(diceTheme: DiceTheme) {
@@ -101,14 +135,23 @@ final class DiceTraySceneController {
     func tearDown() {
         updateSubscription?.cancel()
         updateSubscription = nil
+        shadowEntity?.removeFromParent()
+        shadowEntity = nil
         dieEntity?.removeFromParent()
         dieEntity = nil
+        isBuilt = false
     }
 }
 
-/// Active player's glowing Ludo Star speech-bubble 3D Dice Pod (`IMG_1406`, `IMG_1409`, `IMG_1410`)
-/// with raw `touchesBegan` zero-latency touch-down capture and zero visual/audio/haptic tells on secret taps.
+/// Single persistent, pre-warmed active player speech-bubble 3D Dice Pod (`75x66 pt`).
+/// - NEVER unmounts `RealityView` when `showIdleCrownBadge` toggles or when turns switch corners!
+/// - Uses `.opacity(showIdleCrownBadge ? 1 : 0)` on `LudoStarIdleCrownDieView` so `Tap 0` (`touchesBegan`)
+///   reveals the warm 60/120fps Metal die in `< 1 ms` with zero stall and zero lost `firstTapMaxMs` budget.
 struct DiceTrayRealityView: View {
+    static let podWidth: CGFloat = 75
+    static let podHeight: CGFloat = 66
+    static let pointerWidth: CGFloat = 9
+
     let animator: DiceRollPhysicsAnimator
     let cosmetics: EquippedCosmetics
     let seat: Seat
@@ -122,59 +165,66 @@ struct DiceTrayRealityView: View {
 
     var body: some View {
         let podColor = RoyalTokens.color(for: seat)
-        let pointerWidth: CGFloat = 9
 
         ZStack {
             LudoStarSpeechPodShape(pointerOnLeft: pointerOnLeft)
                 .fill(podColor)
+                .overlay(
+                    LudoStarSpeechPodShape(pointerOnLeft: pointerOnLeft)
+                        .stroke(Color.white.opacity(canRoll ? 0.45 : 0.18), lineWidth: 1.2)
+                )
                 .shadow(color: podColor.opacity(0.55), radius: canRoll ? 6 : 2, x: 0, y: 2)
 
-            // Recessed inner silver-slate dice well + live 3D RealityKit die
+            // Recessed inner silver-slate dice well + permanently mounted live 3D RealityKit die
             ZStack {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(
                         LinearGradient(
                             colors: [
-                                Color(red: 0.24, green: 0.22, blue: 0.28),
-                                Color(red: 0.14, green: 0.12, blue: 0.17)
+                                Color(red: 0.25, green: 0.23, blue: 0.30),
+                                Color(red: 0.14, green: 0.12, blue: 0.18)
                             ],
                             startPoint: .top,
                             endPoint: .bottom
                         )
                     )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(Color.black.opacity(0.45), lineWidth: 1)
+                    )
 
-                if showIdleCrownBadge {
-                    // Authentic Ludo Star "Ready to Roll" silver-ivory crown block (IMG_1406 & IMG_1410)
-                    LudoStarIdleCrownDieView()
-                } else {
-                    RealityView { content in
-                        content.camera = .virtual
-                        sceneController.buildSceneIfNeeded(animator: animator, diceTheme: cosmetics.dice)
-                        content.add(sceneController.rootAnchor)
-                        let sub = content.subscribe(to: SceneEvents.Update.self) { [weak sceneController, weak animator] _ in
-                            MainActor.assumeIsolated {
-                                guard let sceneController, let animator else { return }
-                                sceneController.stepFrame(animator: animator)
-                            }
+                RealityView { content in
+                    content.camera = .virtual
+                    sceneController.buildSceneIfNeeded(animator: animator, diceTheme: cosmetics.dice)
+                    content.add(sceneController.rootAnchor)
+                    let sub = content.subscribe(to: SceneEvents.Update.self) { [weak sceneController, weak animator] _ in
+                        MainActor.assumeIsolated {
+                            guard let sceneController, let animator else { return }
+                            sceneController.stepFrame(animator: animator)
                         }
-                        sceneController.retainUpdateSubscription(sub)
-                    } update: { _ in
-                        sceneController.isPaused = isPaused
-                        sceneController.applyTheme(diceTheme: cosmetics.dice)
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    sceneController.retainUpdateSubscription(sub)
+                } update: { _ in
+                    sceneController.isPaused = isPaused
+                    sceneController.applyTheme(diceTheme: cosmetics.dice)
                 }
+                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+                // Authentic Ludo Star "Ready to Roll" silver-ivory crown block overlaid via opacity (zero RealityView unmount!)
+                LudoStarIdleCrownDieView()
+                    .opacity(showIdleCrownBadge ? 1.0 : 0.0)
+                    .allowsHitTesting(false)
             }
             .allowsHitTesting(false)
-            .padding(.top, 6)
-            .padding(.bottom, 6)
-            .padding(.leading, pointerOnLeft ? (pointerWidth + 6) : 6)
-            .padding(.trailing, pointerOnLeft ? 6 : (pointerWidth + 6))
+            .padding(.top, 5)
+            .padding(.bottom, 5)
+            .padding(.leading, pointerOnLeft ? (Self.pointerWidth + 5) : 5)
+            .padding(.trailing, pointerOnLeft ? 5 : (Self.pointerWidth + 5))
 
             // Instant zero-delay touch-down surface (`touchesBegan` + `CACurrentMediaTime()`)
             RawTouchDownSurface(onTouchDownMs: onTouchDown)
         }
-        .frame(width: 75, height: 66)
+        .frame(width: Self.podWidth, height: Self.podHeight)
         .onDisappear {
             sceneController.tearDown()
         }
@@ -195,8 +245,8 @@ struct LudoStarIdleCrownDieView: View {
                 .fill(
                     LinearGradient(
                         colors: [
-                            Color(red: 0.90, green: 0.91, blue: 0.96),
-                            Color(red: 0.67, green: 0.69, blue: 0.78)
+                            Color(red: 0.94, green: 0.95, blue: 0.99),
+                            Color(red: 0.72, green: 0.74, blue: 0.83)
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
@@ -204,47 +254,56 @@ struct LudoStarIdleCrownDieView: View {
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.65), lineWidth: 1.5)
+                        .strokeBorder(Color.white.opacity(0.75), lineWidth: 1.5)
                 )
                 .shadow(color: .black.opacity(0.38), radius: 2, x: 0, y: 2)
 
             Image(systemName: "crown.fill")
-                .font(.system(size: 20, weight: .bold))
-                .foregroundStyle(Color(red: 0.30, green: 0.31, blue: 0.37))
+                .font(.system(size: 22, weight: .bold))
+                .foregroundStyle(Color(red: 0.28, green: 0.29, blue: 0.36))
         }
-        .padding(4)
+        .padding(3)
     }
 }
 
 /// Dimmed speech-bubble pod displaying an inactive player's last rolled face (`IMG_1410.png`),
-/// or a crisp 22x22 mini rolled-die history badge (`IMG_1409`, `IMG_1411`).
+/// or a crisp mini rolled-die chip (`[6]`, `[6, 4]`) in the corner player's queued dice tray.
 struct StaticBeveledDieFaceView: View {
     let face: Int
     var dimmed: Bool = false
+    var crimsonBurned: Bool = false
 
     var body: some View {
         GeometryReader { geo in
             let w = geo.size.width
-            let pipR = (face == 1) ? w * 0.125 : w * 0.095
+            let pipR = (face == 1) ? w * 0.13 : w * 0.098
+            let pipColor: Color = crimsonBurned
+                ? .white
+                : ((face == 1 || face == 4) && !dimmed
+                    ? Color(red: 0.82, green: 0.12, blue: 0.16)
+                    : Color(red: 0.16, green: 0.17, blue: 0.22))
+
             ZStack {
-                RoundedRectangle(cornerRadius: w * 0.20, style: .continuous)
+                RoundedRectangle(cornerRadius: w * 0.22, style: .continuous)
                     .fill(
                         LinearGradient(
-                            colors: dimmed
-                                ? [Color(red: 0.56, green: 0.57, blue: 0.62), Color(red: 0.40, green: 0.41, blue: 0.46)]
-                                : [Color(red: 0.92, green: 0.93, blue: 0.98), Color(red: 0.72, green: 0.74, blue: 0.84)],
+                            colors: crimsonBurned
+                                ? [Color(red: 0.95, green: 0.22, blue: 0.20), Color(red: 0.62, green: 0.08, blue: 0.10)]
+                                : (dimmed
+                                    ? [Color(red: 0.56, green: 0.57, blue: 0.62), Color(red: 0.40, green: 0.41, blue: 0.46)]
+                                    : [Color(red: 0.98, green: 0.98, blue: 1.0), Color(red: 0.82, green: 0.84, blue: 0.91)]),
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: w * 0.20, style: .continuous)
-                            .strokeBorder(Color.white.opacity(dimmed ? 0.20 : 0.65), lineWidth: 1)
+                        RoundedRectangle(cornerRadius: w * 0.22, style: .continuous)
+                            .strokeBorder(Color.white.opacity(dimmed ? 0.22 : 0.78), lineWidth: 1)
                     )
 
                 ForEach(Array(pipPositions(for: face).enumerated()), id: \.offset) { _, pt in
                     Circle()
-                        .fill(Color(red: 0.20, green: 0.21, blue: 0.26))
+                        .fill(pipColor)
                         .frame(width: pipR * 2, height: pipR * 2)
                         .position(x: pt.x * w, y: pt.y * w)
                 }

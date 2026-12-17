@@ -150,15 +150,15 @@ final class DiceRollPhysicsAnimator {
             firedBounceCount += 1
         }
 
-        // Lively multi-hop parabolic tray bounce
+        // Lively multi-hop parabolic tray bounce calibrated for enlarged ~80% pod-fill framing
         let hopCycles = 3.0
         let hopPhase = normT * hopCycles
         let hopFrac = hopPhase - floor(hopPhase)
-        let hopAmplitude = Float(0.115 * (1.0 - 0.35 * normT))
+        let hopAmplitude = Float(0.044 * (1.0 - 0.32 * normT))
         let y = dieHalfSize + 4.0 * hopAmplitude * Float(hopFrac * (1.0 - hopFrac))
 
-        // Gentle figure-eight elastic tray wander inside recessed walls
-        let wanderRadius = Float(0.055 * (1.0 - 0.25 * normT))
+        // Compact figure-eight elastic tray wander (±0.022 m) preventing pod border clipping
+        let wanderRadius = Float(0.022 * (1.0 - 0.25 * normT))
         let angle = Float(normT * 5.2) + orbitPhaseOffset
         let x = sin(angle) * wanderRadius
         let z = sin(angle * 1.45 + 0.9) * wanderRadius * 0.72

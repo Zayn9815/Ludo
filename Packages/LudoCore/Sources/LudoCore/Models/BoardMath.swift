@@ -151,6 +151,24 @@ public enum PawnLocation: Codable, Sendable, Hashable {
     }
 }
 
+/// Cross-arm shortcut bridge for Authentic Ludo Star Arrow Mode.
+/// Each shortcut jumps 10 outer-track steps straight across a 3-column arm without ever crossing a 6x6 Corner Yard, Start square, or Star square.
+public struct ArrowShortcut: Hashable, Codable, Sendable, Identifiable {
+    public let ownerSeat: Seat
+    public let tailGlobal: Int
+    public let headGlobal: Int
+    public let jumpDistance: Int
+
+    public var id: Int { tailGlobal }
+
+    public init(ownerSeat: Seat, tailGlobal: Int, headGlobal: Int, jumpDistance: Int = 10) {
+        self.ownerSeat = ownerSeat
+        self.tailGlobal = tailGlobal
+        self.headGlobal = headGlobal
+        self.jumpDistance = jumpDistance
+    }
+}
+
 /// Authoritative 0-based 15x15 Ludo board geometry shared by logic, texture compositing, and 3D rendering.
 public enum BoardMath {
     public static let gridDimension: Int = 15
@@ -166,6 +184,27 @@ public enum BoardMath {
 
     /// All 8 Safe Squares (4 colored Starts + 4 Stars).
     public static let safeGlobalIndices: Set<Int> = startGlobalIndices.union(starGlobalIndices)
+
+    /// Exact cross-arm Arrow Mode shortcut bridges (`6->16`, `19->29`, `32->42`, `45->3`, `jumpDistance = 10`).
+    public static let arrowShortcuts: [ArrowShortcut] = Seat.allCases.map { seat in
+        ArrowShortcut(
+            ownerSeat: seat,
+            tailGlobal: (seat.startOffset + 6) % outerTrackCount,
+            headGlobal: (seat.startOffset + 16) % outerTrackCount,
+            jumpDistance: 10
+        )
+    }
+
+    /// Returns the Arrow Mode shortcut originating at `tailGlobal`, or `nil` if none starts there.
+    public static func arrowShortcut(atTailGlobal globalIndex: Int) -> ArrowShortcut? {
+        let normalized = ((globalIndex % outerTrackCount) + outerTrackCount) % outerTrackCount
+        return arrowShortcuts.first { $0.tailGlobal == normalized }
+    }
+
+    /// Outer-loop turning square (`offsetFromStart == 50`) right outside `seat`'s colored Home Stretch entrance.
+    public static func homeTurnGlobalIndex(for seat: Seat) -> Int {
+        globalTrackIndex(for: seat, offsetFromStart: 50)
+    }
 
     /// Exact 52 clockwise outer-loop squares (`0...51`, 13 per arm).
     public static let outerTrackCoords: [GridCoord] = [

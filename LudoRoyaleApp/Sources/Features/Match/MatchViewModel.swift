@@ -32,8 +32,9 @@ final class TurnTimerModel {
     }
 }
 
-/// Complete live match coordinator bridging `LudoCore`, RealityKit 3D Board & Corner Dice Pod,
-/// `AudioHapticsEngine`, `AppLogger` telemetry, JSON autosave, countdown timers, and Fast-Tap Stage 1 capture.
+/// Complete live match coordinator bridging `LudoCore` (stacked-6 `pendingRolls` queue + 4 variations),
+/// persistent RealityKit 3D Board & Corner Dice Pod, `AudioHapticsEngine`, `OfflineProfileStore`,
+/// `AppLogger` telemetry, JSON autosave, tabletop emotes, countdown timers, and Fast-Tap Stage 1 capture.
 @MainActor
 @Observable
 final class MatchViewModel {
@@ -45,18 +46,28 @@ final class MatchViewModel {
     private(set) var isStage1WindowOpen: Bool = false
     private(set) var riskGateStatus: RiskGateStatus = .disarmed
 
-    /// Last rolled face per seat for Ludo Star's dimmed inactive corner speech pods (`IMG_1410.png`).
+    /// Last rolled face per seat for Ludo Star's dimmed inactive corner speech pods.
     private(set) var lastRollBySeat: [Seat: Int] = [:]
-    /// Sequence of rolls made during the active seat's current turn chain (`IMG_1409`, `IMG_1411` mini dice strip).
-    private(set) var currentTurnRolls: [Int] = []
-    /// True when the active player is waiting to roll so the pod displays Ludo Star's Crown ready block (`IMG_1406`, `IMG_1410`).
+    /// True when the active player is waiting to roll so the pod displays Ludo Star's Crown ready block via `.opacity`.
     private(set) var showIdleCrownInActivePod: Bool = true
+
+    /// Active `[6, 6, 6]` crimson burn animation state (`380 ms` shake + fade before clearing).
+    private(set) var burningTripleSixSeat: Seat?
+    private(set) var burnedTripleSixRolls: [Int] = []
+
+    /// Active tabletop emote speech bubbles per corner seat + collapsible emote tray state.
+    private(set) var activeEmoteBySeat: [Seat: TabletopEmote] = [:]
+    var isEmoteBarExpanded: Bool = false
+
+    /// Offline progression reward computed once when the match reaches `.matchFinished`.
+    private(set) var latestVictoryReward: MatchRewardBreakdown?
 
     let timerModel = TurnTimerModel()
     let boardController = BoardSceneController()
     let diceAnimator = DiceRollPhysicsAnimator()
 
     private let settings: SettingsStore
+    private let profileStore: OfflineProfileStore
     private let audio: AudioHapticsEngine
     private var systemRNG = SystemRandomNumberGenerator()
 
@@ -66,16 +77,17 @@ final class MatchViewModel {
     private var timerTask: Task<Void, Never>?
     private var botTask: Task<Void, Never>?
     private var bannerTask: Task<Void, Never>?
+    private var burnAnimationTask: Task<Void, Never>?
+    private var emoteDismissTasks: [Seat: Task<Void, Never>] = [:]
     private var isPaused: Bool = false
     private var remainingTimerDuration: Double = 0
-    private var trackedTurnSeat: Seat
 
     var isStage1Rolling: Bool {
         isStage1WindowOpen && diceAnimator.phase == .stage1Rolling
     }
 
     var canHumanRollNow: Bool {
-        guard !isPaused, !isDiceRolling, !isAnimatingMove else { return false }
+        guard !isPaused, !isDiceRolling, !isAnimatingMove, burningTripleSixSeat == nil else { return false }
         guard matchState.turnPhase == .awaitingRoll else { return false }
         return matchState.config.seatConfig(for: matchState.activeSeat)?.controller == .human
     }
@@ -90,11 +102,16 @@ final class MatchViewModel {
             && matchState.config.seatConfig(for: matchState.activeSeat)?.controller == .human
     }
 
-    init(initialState: MatchState, settings: SettingsStore, audio: AudioHapticsEngine) {
+    init(
+        initialState: MatchState,
+        settings: SettingsStore,
+        profileStore: OfflineProfileStore,
+        audio: AudioHapticsEngine
+    ) {
         self.matchState = initialState
         self.settings = settings
+        self.profileStore = profileStore
         self.audio = audio
-        self.trackedTurnSeat = initialState.activeSeat
 
         diceAnimator.onPhysicalBounce = { [weak self] bounceIdx, intensity in
             guard let self else { return }
@@ -113,18 +130,21 @@ final class MatchViewModel {
             self?.handleRollSettled(face: face)
         }
 
-        if initialState.turnPhase == .awaitingMove, let roll = initialState.pendingRoll {
+        if initialState.turnPhase == .awaitingMove, !initialState.pendingRolls.isEmpty {
             showIdleCrownInActivePod = false
-            lastRollBySeat[initialState.activeSeat] = roll
-            currentTurnRolls = [roll]
-            diceAnimator.setRestingFace(roll)
-            if case .moves(let moves) = RuleEngine.evaluateRoll(roll, in: initialState) {
-                legalMoves = moves
-                boardController.updateMoveHighlights(legalMoves: moves)
-            }
+            let face = initialState.selectedRoll ?? initialState.pendingRolls.last ?? 6
+            lastRollBySeat[initialState.activeSeat] = face
+            diceAnimator.setRestingFace(face)
+            legalMoves = RuleEngine.legalMovesForSelectedRoll(in: initialState)
+            boardController.updateMoveHighlights(for: initialState)
         } else {
             showIdleCrownInActivePod = true
-            diceAnimator.setRestingFace(6)
+            if let banked = initialState.pendingRolls.last {
+                lastRollBySeat[initialState.activeSeat] = banked
+                diceAnimator.setRestingFace(banked)
+            } else {
+                diceAnimator.setRestingFace(6)
+            }
         }
 
         AppLogger.shared.game(
@@ -158,6 +178,8 @@ final class MatchViewModel {
         timerTask?.cancel()
         botTask?.cancel()
         bannerTask?.cancel()
+        burnAnimationTask?.cancel()
+        for task in emoteDismissTasks.values { task.cancel() }
         boardController.isPaused = true
     }
 
@@ -165,11 +187,17 @@ final class MatchViewModel {
         timerTask?.cancel()
         botTask?.cancel()
         bannerTask?.cancel()
+        burnAnimationTask?.cancel()
+        for task in emoteDismissTasks.values { task.cancel() }
+        emoteDismissTasks.removeAll()
+
         let fresh = MatchState(config: matchState.config)
         matchState = fresh
-        trackedTurnSeat = fresh.activeSeat
         lastRollBySeat.removeAll()
-        currentTurnRolls.removeAll()
+        burningTripleSixSeat = nil
+        burnedTripleSixRolls = []
+        activeEmoteBySeat.removeAll()
+        latestVictoryReward = nil
         showIdleCrownInActivePod = true
         legalMoves = []
         isAnimatingMove = false
@@ -178,7 +206,7 @@ final class MatchViewModel {
         activeFastTapSession = nil
         diceAnimator.setRestingFace(6)
         boardController.rebuildPawns(for: fresh, soldierTheme: settings.cosmetics.soldier)
-        boardController.updateMoveHighlights(legalMoves: [])
+        boardController.clearMoveHighlights()
         settings.saveMatchSnapshot(fresh)
         AppLogger.shared.game("MatchRestart", "Started fresh rematch")
         prepareCurrentTurn()
@@ -191,7 +219,43 @@ final class MatchViewModel {
         AppLogger.shared.info("Settings", "Applied baseline profile reset")
     }
 
-    // MARK: - Millisecond-Exact Touch-Down Input (`touchesBegan`)
+    // MARK: - Tabletop Quick-Emote Reactions
+
+    func sendHumanEmote(_ emote: TabletopEmote) {
+        let senderSeat: Seat
+        if matchState.config.seatConfig(for: matchState.activeSeat)?.controller == .human {
+            senderSeat = matchState.activeSeat
+        } else {
+            senderSeat = matchState.config.seats.first(where: { $0.controller == .human })?.seat
+                ?? matchState.activeSeat
+        }
+        isEmoteBarExpanded = false
+        presentEmote(emote, on: senderSeat, playSound: true)
+    }
+
+    private func presentEmote(_ emote: TabletopEmote, on seat: Seat, playSound: Bool) {
+        if playSound {
+            audio.playEmotePop()
+        }
+        activeEmoteBySeat[seat] = emote
+        emoteDismissTasks[seat]?.cancel()
+        emoteDismissTasks[seat] = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(2300))
+            guard let self, !Task.isCancelled else { return }
+            self.activeEmoteBySeat.removeValue(forKey: seat)
+        }
+    }
+
+    private func scheduleBotReaction(_ emote: TabletopEmote, for seat: Seat, delayMs: Int) {
+        guard matchState.config.seatConfig(for: seat)?.controller == .bot else { return }
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(delayMs))
+            guard let self, !Task.isCancelled, !self.isPaused else { return }
+            self.presentEmote(emote, on: seat, playSound: true)
+        }
+    }
+
+    // MARK: - Millisecond-Exact Touch-Down Input (`touchesBegan`) & Multi-Die Selection
 
     func handleDicePodTouchDown(atMs timestampMs: Double) {
         guard !isPaused else { return }
@@ -210,16 +274,33 @@ final class MatchViewModel {
         activeFastTapSession?.registerTouchDown(surface: .stealthEdgeZone, atMs: timestampMs)
     }
 
+    func handleSelectPendingRollChip(at index: Int) {
+        guard !isPaused, !isDiceRolling, !isAnimatingMove else { return }
+        guard matchState.turnPhase == .awaitingMove else { return }
+        guard matchState.config.seatConfig(for: matchState.activeSeat)?.controller == .human else { return }
+        guard matchState.pendingRolls.indices.contains(index) else { return }
+
+        audio.playUITap()
+        matchState = MatchReducer.selectPendingRoll(at: index, in: matchState)
+        legalMoves = RuleEngine.legalMovesForSelectedRoll(in: matchState)
+        boardController.updateMoveHighlights(for: matchState)
+        if let face = matchState.selectedRoll {
+            diceAnimator.setRestingFace(face)
+        }
+        settings.saveMatchSnapshot(matchState)
+    }
+
     func handleTapPawn(_ pawnId: Int) {
         guard !isPaused, !isDiceRolling, !isAnimatingMove else { return }
         guard matchState.turnPhase == .awaitingMove else { return }
         guard matchState.config.seatConfig(for: matchState.activeSeat)?.controller == .human else { return }
 
-        guard let move = legalMoves.first(where: { $0.pawnId == pawnId }) else { return }
-        executeMove(move)
+        // Multi-die auto-selection: checks `selectedRollIndex` first; if unable, searches `pendingRolls` for the first matching die!
+        guard let selection = RuleEngine.resolveMoveForPawnTap(pawnId: pawnId, in: matchState) else { return }
+        executeMove(selection.move, consumedRollIndex: selection.rollIndex)
     }
 
-    // MARK: - Core Turn & Dice Roll Loop
+    // MARK: - Core Turn & Stacked-6 Dice Roll Loop
 
     private func prepareCurrentTurn() {
         guard matchState.turnPhase != .matchFinished else {
@@ -227,13 +308,9 @@ final class MatchViewModel {
             return
         }
 
-        if matchState.activeSeat != trackedTurnSeat {
-            trackedTurnSeat = matchState.activeSeat
-            currentTurnRolls.removeAll()
-        }
-
         if matchState.turnPhase == .awaitingRoll {
-            showIdleCrownInActivePod = true
+            // Show Crown Ready block when starting a fresh turn; keep rolled 6 visible briefly or ready for bonus roll
+            showIdleCrownInActivePod = matchState.pendingRolls.isEmpty
         }
 
         evaluateRiskGateForTurn(fireMicroHaptic: true)
@@ -255,17 +332,21 @@ final class MatchViewModel {
 
         if controller == .bot {
             timerTask?.cancel()
+            boardController.clearMoveHighlights()
             scheduleBotAction()
         } else {
             startTurnCountdownIfEnabled()
-            if matchState.turnPhase == .awaitingMove,
-               settings.smartAutoMove,
-               let autoMove = RuleEngine.singleDistinctMove(from: legalMoves) {
-                botTask?.cancel()
-                botTask = Task { [weak self] in
-                    try? await Task.sleep(for: .milliseconds(200))
-                    guard let self, !Task.isCancelled, !self.isPaused else { return }
-                    self.executeMove(autoMove)
+            if matchState.turnPhase == .awaitingMove {
+                if settings.smartAutoMove, let autoSelection = RuleEngine.singleDistinctAutoMove(in: matchState) {
+                    boardController.updateMoveHighlights(for: matchState, previewedMove: autoSelection.move)
+                    botTask?.cancel()
+                    botTask = Task { [weak self] in
+                        try? await Task.sleep(for: .milliseconds(190))
+                        guard let self, !Task.isCancelled, !self.isPaused else { return }
+                        self.executeMove(autoSelection.move, consumedRollIndex: autoSelection.rollIndex)
+                    }
+                } else {
+                    boardController.updateMoveHighlights(for: matchState)
                 }
             }
         }
@@ -292,7 +373,7 @@ final class MatchViewModel {
         isDiceRolling = true
         isStage1WindowOpen = true
         activeRollUsedManualTap = false
-        boardController.updateMoveHighlights(legalMoves: [])
+        boardController.clearMoveHighlights()
 
         let director = settings.directorConfig
         let timing = director.tapTiming
@@ -345,68 +426,76 @@ final class MatchViewModel {
 
         let rollingSeat = matchState.activeSeat
         lastRollBySeat[rollingSeat] = face
-        currentTurnRolls.append(face)
 
         let transition = MatchReducer.applyRoll(face, to: matchState)
         matchState = transition.updatedState
         settings.saveMatchSnapshot(matchState)
 
         switch transition.evaluation {
-        case .tripleSixForfeit:
-            AppLogger.shared.game("Roll", "\(rollingSeat.defaultName) rolled 6 (Triple-6 Forfeit)")
+        case .bonusRollQueued(let queued):
+            AppLogger.shared.game("Roll", "\(rollingSeat.defaultName) banked 6 (Queued: \(queued))")
             legalMoves = []
-            boardController.updateMoveHighlights(legalMoves: [])
+            boardController.clearMoveHighlights()
+            showBanner("6 Banked — Roll Again!")
+            prepareCurrentTurn()
+
+        case .tripleSixForfeit(let burned):
+            AppLogger.shared.game("Roll", "\(rollingSeat.defaultName) rolled 3rd 6 (Stack Burned: \(burned))")
+            legalMoves = []
+            boardController.clearMoveHighlights()
             audio.playTripleSixFizzle()
-            boardController.triggerBoardShake(intensity: 0.014, duration: 0.30)
-            showBanner("Three 6s — Turn Forfeited")
-            schedulePostNoticeNextTurn(delayMs: 560)
+            boardController.triggerBoardShake(intensity: 0.015, duration: 0.32)
+            showBanner("Three 6s — Stack Burned!")
+
+            burningTripleSixSeat = rollingSeat
+            burnedTripleSixRolls = burned
+            burnAnimationTask?.cancel()
+            burnAnimationTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(380))
+                guard let self, !Task.isCancelled else { return }
+                self.burningTripleSixSeat = nil
+                self.burnedTripleSixRolls = []
+            }
+            scheduleBotReaction(.closeCall, for: rollingSeat, delayMs: 280)
+            schedulePostNoticeNextTurn(delayMs: 520)
 
         case .noLegalMoves:
             AppLogger.shared.game("Roll", "\(rollingSeat.defaultName) rolled \(face) (No Legal Moves)")
             legalMoves = []
-            boardController.updateMoveHighlights(legalMoves: [])
+            boardController.clearMoveHighlights()
             audio.playBlockedShake()
             boardController.triggerBoardShake(intensity: 0.010, duration: 0.24)
             schedulePostNoticeNextTurn(delayMs: 460)
 
-        case .moves(let moves):
-            AppLogger.shared.game("Roll", "\(rollingSeat.defaultName) rolled \(face) (\(moves.count) legal moves)")
-            legalMoves = moves
-            let isHuman = matchState.config.seatConfig(for: matchState.activeSeat)?.controller == .human
-
-            if !isHuman {
-                boardController.updateMoveHighlights(legalMoves: [])
-                scheduleBotAction()
-            } else if settings.smartAutoMove, let autoMove = RuleEngine.singleDistinctMove(from: moves) {
-                boardController.updateMoveHighlights(legalMoves: [autoMove], previewedMove: autoMove)
-                botTask?.cancel()
-                botTask = Task { [weak self] in
-                    try? await Task.sleep(for: .milliseconds(190))
-                    guard let self, !Task.isCancelled, !self.isPaused else { return }
-                    self.executeMove(autoMove)
-                }
-            } else {
-                boardController.updateMoveHighlights(legalMoves: moves)
-                startTurnCountdownIfEnabled()
+        case .moves(let selectedMoves):
+            AppLogger.shared.game(
+                "Roll",
+                "\(rollingSeat.defaultName) rolled \(face) (Queue: \(matchState.pendingRolls), \(selectedMoves.count) moves on selected)"
+            )
+            legalMoves = selectedMoves
+            if let selectedDie = matchState.selectedRoll {
+                diceAnimator.setRestingFace(selectedDie)
             }
+            resumeCountdownOrBot()
         }
     }
 
-    private func executeMove(_ move: LegalMove) {
+    private func executeMove(_ move: LegalMove, consumedRollIndex: Int?) {
         timerTask?.cancel()
         botTask?.cancel()
         isAnimatingMove = true
         legalMoves = []
-        boardController.updateMoveHighlights(legalMoves: [])
+        boardController.clearMoveHighlights()
 
         let movingPawnSlot = matchState.pawn(id: move.pawnId)?.slotIndex ?? 0
         let hopDuration = settings.gameSpeed.pawnHopSeconds
-        let transition = MatchReducer.applyMove(move, to: matchState)
+        let glideDuration = settings.gameSpeed.arrowGlideSeconds
+        let transition = MatchReducer.applyMove(move, consumedRollIndex: consumedRollIndex, to: matchState)
 
         AppLogger.shared.game(
             "Move",
-            "\(move.seat.defaultName) pawn #\(movingPawnSlot + 1) -> step \(move.toLocation.canonicalStep)",
-            details: "PathSteps=\(move.path.count), Capture=\(move.isCapture), Blockade=\(move.formsBlockade)"
+            "\(move.seat.defaultName) pawn #\(movingPawnSlot + 1) (die \(move.roll)) -> step \(move.toLocation.canonicalStep)",
+            details: "PathSteps=\(move.path.count), Capture=\(move.isCapture), Arrow=\(move.didTakeArrowShortcut), RemainingQueue=\(transition.updatedState.pendingRolls)"
         )
 
         boardController.animatePawnHop(
@@ -416,9 +505,15 @@ final class MatchViewModel {
             fromLocation: move.fromLocation,
             path: move.path,
             stepDuration: hopDuration,
+            didTakeArrowShortcut: move.didTakeArrowShortcut,
+            arrowGlideDuration: glideDuration,
             isCaptureZip: false,
-            onStep: { [weak self] stepIdx in
-                self?.audio.playPawnHop(stepIndex: stepIdx)
+            onStep: { [weak self] stepIdx, isArrowGlide in
+                if isArrowGlide {
+                    self?.audio.playArrowSlide()
+                } else {
+                    self?.audio.playPawnHop(stepIndex: stepIdx)
+                }
             },
             onComplete: { [weak self] in
                 guard let self else { return }
@@ -430,15 +525,24 @@ final class MatchViewModel {
     private func finishMoveAfterForwardHops(transition: MoveTransitionResult) {
         let move = transition.move
         let previousState = matchState
+        let wasGateLocked = !previousState.canEnterHomeStretch(for: move.seat)
         matchState = transition.updatedState
         settings.saveMatchSnapshot(matchState)
+        let didUnlockGate = wasGateLocked && matchState.canEnterHomeStretch(for: move.seat)
 
-        if move.formsBlockade {
+        let pawnSlot = matchState.pawn(id: move.pawnId)?.slotIndex ?? 0
+
+        if move.reachesHome {
+            audio.playHomeFanfare()
+            boardController.triggerBurstRing(at: .finished, for: move.seat, slotIndex: pawnSlot, isCapture: false)
+            showBanner("Crown Reached — Bonus Roll!")
+            scheduleBotReaction(.crownFlex, for: previousState.activeSeat, delayMs: 320)
+        } else if move.formsBlockade {
             audio.playBlockadeClink()
             showBanner("Twin Blockade Formed")
-        } else if move.reachesHome {
-            audio.playHomeFanfare()
-            showBanner("Crown Reached — Bonus Roll")
+            scheduleBotReaction(.shieldUp, for: previousState.activeSeat, delayMs: 340)
+        } else if move.didTakeArrowShortcut && !move.isCapture {
+            showBanner("Arrow Shortcut! +10")
         } else if move.landsOnSafeSquare && !move.exitsBase && !move.toLocation.isInHomeStretch {
             audio.playSafeStarChime()
         }
@@ -447,7 +551,11 @@ final class MatchViewModel {
            let victimBefore = previousState.pawn(id: firstCapturedId),
            let zipPath = transition.capturedPaths[firstCapturedId] {
             audio.playCaptureImpact()
-            showBanner("Captured — Bonus Roll")
+            boardController.triggerBurstRing(at: move.toLocation, for: move.seat, slotIndex: pawnSlot, isCapture: true)
+            showBanner(didUnlockGate ? "Captured — Home Gate Unlocked!" : "Captured — Bonus Roll!")
+
+            scheduleBotReaction(.snipeAlert, for: previousState.activeSeat, delayMs: 360)
+            scheduleBotReaction(.closeCall, for: victimBefore.seat, delayMs: 520)
 
             boardController.syncBoardPositions(from: matchState, excludingPawnIds: Set(move.capturedPawnIds))
 
@@ -460,7 +568,7 @@ final class MatchViewModel {
                 path: zipPath,
                 stepDuration: zipStepSeconds,
                 isCaptureZip: true,
-                onStep: { [weak self] stepIdx in
+                onStep: { [weak self] stepIdx, _ in
                     if stepIdx % 2 == 0 {
                         self?.audio.playCaptureZipTick()
                     }
@@ -482,12 +590,22 @@ final class MatchViewModel {
 
         if let win = transition.winner {
             timerModel.clear()
+            boardController.clearMoveHighlights()
+            latestVictoryReward = profileStore.recordMatchFinished(state: matchState)
             audio.playVictoryFanfare()
             AppLogger.shared.game("Victory", "Match won: \(win)")
             return
         }
 
-        prepareCurrentTurn()
+        if matchState.turnPhase == .awaitingMove, !matchState.pendingRolls.isEmpty {
+            legalMoves = RuleEngine.legalMovesForSelectedRoll(in: matchState)
+            if let nextFace = matchState.selectedRoll {
+                diceAnimator.setRestingFace(nextFace)
+            }
+            resumeCountdownOrBot()
+        } else {
+            prepareCurrentTurn()
+        }
     }
 
     private func schedulePostNoticeNextTurn(delayMs: Int) {
@@ -508,12 +626,11 @@ final class MatchViewModel {
             if self.matchState.turnPhase == .awaitingRoll {
                 self.beginRoll(atMs: CACurrentMediaTime() * 1000.0, isHumanInitiated: false)
             } else if self.matchState.turnPhase == .awaitingMove,
-                      let chosen = BotAI.chooseBestMove(
-                        from: self.legalMoves,
+                      let chosen = BotAI.chooseBestQueuedMove(
                         in: self.matchState,
                         enemyInFrontMode: self.settings.directorConfig.enemyInFrontMode
                       ) {
-                self.executeMove(chosen)
+                self.executeMove(chosen.move, consumedRollIndex: chosen.rollIndex)
             }
         }
     }
@@ -552,8 +669,8 @@ final class MatchViewModel {
         if matchState.turnPhase == .awaitingRoll {
             beginRoll(atMs: CACurrentMediaTime() * 1000.0, isHumanInitiated: false)
         } else if matchState.turnPhase == .awaitingMove,
-                  let fallback = BotAI.chooseBestMove(from: legalMoves, in: matchState) {
-            executeMove(fallback)
+                  let fallback = BotAI.chooseBestQueuedMove(in: matchState) {
+            executeMove(fallback.move, consumedRollIndex: fallback.rollIndex)
         }
     }
 
@@ -561,7 +678,7 @@ final class MatchViewModel {
         statusBanner = message
         bannerTask?.cancel()
         bannerTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(1700))
+            try? await Task.sleep(for: .milliseconds(1600))
             guard let self, !Task.isCancelled else { return }
             self.statusBanner = nil
         }

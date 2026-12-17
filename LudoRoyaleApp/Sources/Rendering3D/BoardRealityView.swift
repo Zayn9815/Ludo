@@ -1,8 +1,10 @@
 import SwiftUI
+import QuartzCore
 import RealityKit
 import LudoCore
 
-/// Full-width Ludo Star 3D board framed inside the iconic warm rounded 3D wood table bezel (`IMG_1406`–`IMG_1412`).
+/// Full-width Ludo Star 3D board framed inside the iconic warm rounded 3D wood/stone table bezel
+/// with zero-miss dual hit-testing (selective 3D `SpatialTapGesture` + deterministic 2D ray-to-board-plane fallback).
 struct BoardRealityView: View {
     let controller: BoardSceneController
     let cosmetics: EquippedCosmetics
@@ -10,9 +12,11 @@ struct BoardRealityView: View {
     let isPaused: Bool
     let onTapPawn: (Int) -> Void
 
+    @State private var lastDispatchedTapMs: Double = 0
+
     var body: some View {
         ZStack {
-            // 3D lower wood lip shadow matching IMG_1409
+            // 3D lower wood/stone lip shadow matching IMG_1409
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(bezelBottomLipColor)
                 .offset(y: 4)
@@ -21,31 +25,45 @@ struct BoardRealityView: View {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(bezelFrameGradient)
 
-            RealityView { content in
-                content.camera = .virtual
-                controller.buildSceneIfNeeded(cosmetics: cosmetics, state: matchState)
-                content.add(controller.rootAnchor)
-                let sub = content.subscribe(to: SceneEvents.Update.self) { [weak controller] event in
-                    MainActor.assumeIsolated {
-                        controller?.stepFrame(deltaTime: event.deltaTime)
-                    }
-                }
-                controller.retainUpdateSubscription(sub)
-            } update: { _ in
-                controller.isPaused = isPaused
-                controller.applyBoardTheme(cosmetics.board)
-                controller.applySoldierTheme(cosmetics.soldier, state: matchState)
-            }
-            .gesture(
-                SpatialTapGesture()
-                    .targetedToAnyEntity()
-                    .onEnded { value in
-                        if let pawnId = controller.pawnId(forTappedEntity: value.entity) {
-                            onTapPawn(pawnId)
+            GeometryReader { geo in
+                let viewportSize = geo.size
+                RealityView { content in
+                    content.camera = .virtual
+                    controller.buildSceneIfNeeded(cosmetics: cosmetics, state: matchState)
+                    content.add(controller.rootAnchor)
+                    let sub = content.subscribe(to: SceneEvents.Update.self) { [weak controller] event in
+                        MainActor.assumeIsolated {
+                            controller?.stepFrame(deltaTime: event.deltaTime)
                         }
                     }
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    controller.retainUpdateSubscription(sub)
+                } update: { _ in
+                    controller.isPaused = isPaused
+                    controller.syncBoardSurface(theme: cosmetics.board, state: matchState)
+                    controller.applySoldierTheme(cosmetics.soldier, state: matchState)
+                }
+                .gesture(
+                    SpatialTapGesture(coordinateSpace: .local)
+                        .targetedToAnyEntity()
+                        .onEnded { value in
+                            if let pawnId = controller.pawnId(forTappedEntity: value.entity) {
+                                dispatchPawnTapOnce(pawnId)
+                            } else if let fallbackId = controller.resolvePawnIdFrom2DTap(at: value.location, viewportSize: viewportSize) {
+                                dispatchPawnTapOnce(fallbackId)
+                            }
+                        }
+                )
+                .simultaneousGesture(
+                    SpatialTapGesture(coordinateSpace: .local)
+                        .onEnded { value in
+                            // Fires whenever a tap misses 3D capsule geometry (e.g. grazed edge or crowded 4-pawn Safe Star)
+                            if let fallbackId = controller.resolvePawnIdFrom2DTap(at: value.location, viewportSize: viewportSize) {
+                                dispatchPawnTapOnce(fallbackId)
+                            }
+                        }
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            }
             .padding(6)
         }
         .aspectRatio(1.0, contentMode: .fit)
@@ -53,11 +71,18 @@ struct BoardRealityView: View {
         .accessibilityLabel("Ludo Game Board")
     }
 
+    private func dispatchPawnTapOnce(_ pawnId: Int) {
+        let nowMs = CACurrentMediaTime() * 1000.0
+        guard (nowMs - lastDispatchedTapMs) > 45.0 else { return }
+        lastDispatchedTapMs = nowMs
+        onTapPawn(pawnId)
+    }
+
     private var bezelFrameGradient: LinearGradient {
         switch cosmetics.board {
         case .royalClassic, .mahoganyClub:
             return LinearGradient(
-                colors: [Color(red: 0.53, green: 0.34, blue: 0.21), Color(red: 0.43, green: 0.26, blue: 0.15)],
+                colors: [Color(red: 0.55, green: 0.35, blue: 0.21), Color(red: 0.42, green: 0.25, blue: 0.14)],
                 startPoint: .top,
                 endPoint: .bottom
             )

@@ -75,6 +75,7 @@ final class AudioHapticsEngine {
             "dice_bounce_felt_0", "dice_bounce_felt_1", "dice_bounce_felt_2",
             "dice_shake",
             "pawn_hop", "pawn_hop_0", "pawn_hop_1", "pawn_hop_2", "pawn_hop_3", "pawn_hop_4", "pawn_hop_5", "pawn_hop_6",
+            "arrow_slide", "emote_pop",
             "blockade_clink", "capture_impact", "capture_zip_tick", "safe_star_chime",
             "triple_six_fizzle", "blocked_shake", "home_fanfare", "victory_fanfare", "ui_tap"
         ]
@@ -417,6 +418,15 @@ final class AudioHapticsEngine {
     func playVictoryFanfare() {
         playBuffer("victory_fanfare", volume: 1.0)
         playTransientHaptic(intensity: 1.0, sharpness: 0.85)
+    }
+
+    func playArrowSlide() {
+        playBuffer("arrow_slide", volume: 0.86)
+        playTransientHaptic(intensity: 0.52, sharpness: 0.48)
+    }
+
+    func playEmotePop() {
+        playBuffer("emote_pop", volume: 0.62)
     }
 
     func playUITap() {

@@ -73,9 +73,9 @@ public enum PsychologicalDiceBrain {
         let effectiveBeta = seatSetting.effectiveBeta
 
         // 2. Illusion of Hope for Less Favorable:
-        // When all 4 pawns are still locked in Base (-1), keep 6 odds completely fair (1/6).
+        // When all 4 pawns are still locked in Base (-1) and no 6 is already banked in `pendingRolls`, keep 6 odds completely fair (1/6).
         let controlledPawns = state.pawns(for: controlledSeat)
-        let allPawnsInBase = !controlledPawns.isEmpty && controlledPawns.allSatisfy { $0.location.isInBase }
+        let allPawnsInBase = !controlledPawns.isEmpty && controlledPawns.allSatisfy { $0.location.isInBase } && !state.pendingRolls.contains(6)
         if seatSetting.tier == .lessFavorable && allPawnsInBase && overrideFaceScores == nil {
             return DiceProbabilityDistribution(
                 probabilities: DiceProbabilityDistribution.uniform,

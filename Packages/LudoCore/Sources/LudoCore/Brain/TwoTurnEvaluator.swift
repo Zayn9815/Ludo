@@ -239,9 +239,9 @@ public enum TwoTurnEvaluator {
 
         if move.isCapture {
             score += 54.0 + min(18.0, Double(maxCapturedVictimStep) * 0.4)
-            if state.config.variant == .quick && state.config.quickCaptureGateEnabled && state.captureCountForGate(seat: seat) == 0 {
-                // Unlocking the Quick Capture Gate is massive
-                score += 24.0
+            if state.config.enforcesCaptureGate && state.captureCountForGate(seat: seat) == 0 {
+                // Unlocking the Quick/Master Capture Gate is massive
+                score += 26.0
             }
             if enemyInFrontMode == .smartSnipe {
                 // Boost snipe ONLY when Turn-2 lookahead confirms we won't get immediately revenge-killed.
@@ -251,6 +251,11 @@ public enum TwoTurnEvaluator {
                     score -= 10.0
                 }
             }
+        }
+
+        // Arrow Mode cross-arm +10 shortcut jump
+        if move.didTakeArrowShortcut {
+            score += 20.0
         }
 
         // Entering private Home Stretch (`51...55`) from outer track
@@ -355,14 +360,19 @@ public enum TwoTurnEvaluator {
         return max(-100.0, min(100.0, score))
     }
 
-    /// Evaluates all 6 candidate faces (`1...6`) from the active roller's POV (`[-100, +100]`).
+    /// Evaluates all 6 candidate faces (`1...6`) from the active roller's POV (`[-100, +100]`),
+    /// accounting for any already-banked `pendingRolls` (`[6]` or `[6, 6]`) so two-die synergy (`6` exit + `X` advance/capture) is scored accurately.
     public static func scoreAllFaces(
         for state: MatchState,
         enemyInFrontMode: EnemyInFrontMode,
         allowDecoySacrifice: Bool,
         lessFavorableOptions: LessFavorableOptions? = nil
     ) -> [Double] {
-        let controlledSeat = state.controlledSeatForCurrentTurn()
+        let evaluationStates = projectedBoardStatesForPendingSixes(
+            from: state,
+            enemyInFrontMode: enemyInFrontMode
+        )
+
         var scores = Array(repeating: 0.0, count: 6)
         var targetBestFaces: Set<Int> = []
 
@@ -373,37 +383,47 @@ public enum TwoTurnEvaluator {
                 continue
             }
 
-            let moves = RuleEngine.legalMoves(for: controlledSeat, roll: face, in: state)
-            if moves.isEmpty {
+            var bestAcrossProjections: Double?
+            var hitsKeyTarget = false
+
+            for evalState in evaluationStates {
+                let controlledSeat = evalState.controlledSeatForCurrentTurn()
+                let moves = RuleEngine.legalMoves(for: controlledSeat, roll: face, in: evalState)
+                guard !moves.isEmpty else { continue }
+
+                for move in moves {
+                    var moveScore = scoreMove(
+                        move,
+                        in: evalState,
+                        enemyInFrontMode: enemyInFrontMode,
+                        allowDecoySacrifice: allowDecoySacrifice,
+                        lessFavorableOptions: lessFavorableOptions
+                    )
+                    // Bonus roll value for rolling 6 (when not 3rd six)
+                    if face == 6 && state.consecutiveSixesCount < 2 {
+                        moveScore += 10.0
+                    }
+                    if move.isCapture || move.reachesHome || move.landsOnSafeSquare || move.didTakeArrowShortcut {
+                        hitsKeyTarget = true
+                    }
+                    if let currentBest = bestAcrossProjections {
+                        bestAcrossProjections = max(currentBest, moveScore)
+                    } else {
+                        bestAcrossProjections = moveScore
+                    }
+                }
+            }
+
+            if let bestMoveScore = bestAcrossProjections {
+                if hitsKeyTarget {
+                    targetBestFaces.insert(face)
+                }
+                scores[face - 1] = max(-100.0, min(100.0, bestMoveScore))
+            } else {
+                let controlledSeat = state.controlledSeatForCurrentTurn()
                 let allInBase = state.pawns(for: controlledSeat).allSatisfy { $0.location.isInBase }
                 scores[face - 1] = allInBase ? -18.0 : -35.0
-                continue
             }
-
-            var bestMoveScore = -100.0
-            var hitsKeyTarget = false
-            for move in moves {
-                var moveScore = scoreMove(
-                    move,
-                    in: state,
-                    enemyInFrontMode: enemyInFrontMode,
-                    allowDecoySacrifice: allowDecoySacrifice,
-                    lessFavorableOptions: lessFavorableOptions
-                )
-                // Bonus roll value for rolling 6 (when not 3rd six)
-                if face == 6 && state.consecutiveSixesCount < 2 {
-                    moveScore += 10.0
-                }
-                if move.isCapture || move.reachesHome || move.landsOnSafeSquare {
-                    hitsKeyTarget = true
-                }
-                bestMoveScore = max(bestMoveScore, moveScore)
-            }
-
-            if hitsKeyTarget {
-                targetBestFaces.insert(face)
-            }
-            scores[face - 1] = max(-100.0, min(100.0, bestMoveScore))
         }
 
         // Less Favorable option: near-miss 1-square overshoots past a Star/Capture/Home face into worse squares.
@@ -417,5 +437,38 @@ public enum TwoTurnEvaluator {
         }
 
         return scores
+    }
+
+    /// Builds `[state]` plus simulated post-`pendingRolls` board states when `[6]` or `[6, 6]` are already banked in the tray.
+    private static func projectedBoardStatesForPendingSixes(
+        from state: MatchState,
+        enemyInFrontMode: EnemyInFrontMode
+    ) -> [MatchState] {
+        guard !state.pendingRolls.isEmpty else { return [state] }
+        var states: [MatchState] = [state]
+        var cursor = state
+
+        for queuedDie in state.pendingRolls {
+            let controlled = cursor.controlledSeatForCurrentTurn()
+            let moves = RuleEngine.legalMoves(for: controlled, roll: queuedDie, in: cursor)
+            guard let best = BotAI.chooseBestMove(from: moves, in: cursor, enemyInFrontMode: enemyInFrontMode) else {
+                break
+            }
+            var next = cursor
+            if let idx = next.pawns.firstIndex(where: { $0.id == best.pawnId }) {
+                next.pawns[idx].location = best.toLocation
+            }
+            for capId in best.capturedPawnIds {
+                if let idx = next.pawns.firstIndex(where: { $0.id == capId }) {
+                    next.pawns[idx].location = .base
+                }
+            }
+            if best.isCapture {
+                next.capturesBySeat[state.activeSeat, default: 0] += best.capturedPawnIds.count
+            }
+            states.append(next)
+            cursor = next
+        }
+        return states
     }
 }

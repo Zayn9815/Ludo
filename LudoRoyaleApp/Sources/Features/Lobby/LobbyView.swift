@@ -1,22 +1,26 @@
 import SwiftUI
 import LudoCore
 
-/// Rich Ludo Star plum-damask & burnished-gold Royal Lobby featuring glossy game-card tiles,
-/// one-tap Resume Match banner, Vault access, Settings, and 1-tap Diagnostic & Crash Log viewer.
+/// Authentic Ludo Star Royal Lobby featuring:
+/// - Top Player Profile Bar (Royal Avatar emblem, Display Name, Level/XP bar, Offline Coins & Gems, Stats, Logs, & Settings)
+/// - One-tap Resume Saved Match card
+/// - 2x2 Glossy Beveled Ludo Star Mode Cards (**VS COMPUTER**, **PASS N PLAY**, **TEAM UP 2v2**, **COLLECTION VAULT**).
 struct LobbyView: View {
     let coordinator: AppCoordinator
 
     var body: some View {
+        let profile = coordinator.profileStore.profile
+
         ZStack {
             LudoStarDamaskBackground()
 
             VStack(spacing: 0) {
-                topBar
-                    .padding(.horizontal, 16)
+                topProfileBar(profile: profile)
+                    .padding(.horizontal, 14)
                     .padding(.top, 8)
 
                 ScrollView(showsIndicators: false) {
-                    VStack(spacing: 20) {
+                    VStack(spacing: 18) {
                         heroCrest
 
                         if AppLogger.shared.hasUnreadCrashOrError {
@@ -27,7 +31,7 @@ struct LobbyView: View {
                             resumeMatchCard(saved)
                         }
 
-                        // Authentic Ludo Star Big 2x2 Glossy Game Mode Tiles
+                        // Authentic Ludo Star 2x2 Glossy Game Mode Cards
                         LazyVGrid(
                             columns: [
                                 GridItem(.flexible(), spacing: 14),
@@ -36,21 +40,9 @@ struct LobbyView: View {
                             spacing: 14
                         ) {
                             ludoGameTile(
-                                title: "PLAY OFFLINE",
-                                subtitle: "2P • 3P • 4P Pass & Play",
-                                gradient: [Color(red: 0.18, green: 0.78, blue: 0.24), Color(red: 0.08, green: 0.50, blue: 0.15)],
-                                iconSeat: .green,
-                                systemIcon: "person.2.fill"
-                            ) {
-                                coordinator.audio.playUITap()
-                                coordinator.presentedSheet = .matchSetup(.passAndPlay, .classic)
-                            }
-
-                            ludoGameTile(
-                                title: "VS SMART BOTS",
-                                subtitle: "Play Solo vs AI",
-                                gradient: [Color(red: 0.16, green: 0.58, blue: 0.96), Color(red: 0.08, green: 0.34, blue: 0.74)],
-                                iconSeat: .blue,
+                                title: "VS COMPUTER",
+                                subtitle: "Solo vs Smart AI",
+                                gradient: [Color(red: 0.16, green: 0.60, blue: 0.96), Color(red: 0.07, green: 0.34, blue: 0.75)],
                                 systemIcon: "cpu.fill"
                             ) {
                                 coordinator.audio.playUITap()
@@ -58,10 +50,19 @@ struct LobbyView: View {
                             }
 
                             ludoGameTile(
+                                title: "PASS N PLAY",
+                                subtitle: "2P • 3P • 4P Friends",
+                                gradient: [Color(red: 0.18, green: 0.78, blue: 0.24), Color(red: 0.07, green: 0.50, blue: 0.14)],
+                                systemIcon: "person.2.fill"
+                            ) {
+                                coordinator.audio.playUITap()
+                                coordinator.presentedSheet = .matchSetup(.passAndPlay, .classic)
+                            }
+
+                            ludoGameTile(
                                 title: "TEAM UP 2v2",
                                 subtitle: "Diagonal Partners",
-                                gradient: [Color(red: 0.94, green: 0.28, blue: 0.20), Color(red: 0.68, green: 0.12, blue: 0.10)],
-                                iconSeat: .red,
+                                gradient: [Color(red: 0.94, green: 0.28, blue: 0.20), Color(red: 0.68, green: 0.11, blue: 0.10)],
                                 systemIcon: "person.3.fill"
                             ) {
                                 coordinator.audio.playUITap()
@@ -69,61 +70,17 @@ struct LobbyView: View {
                             }
 
                             ludoGameTile(
-                                title: "MASTER MODE",
-                                subtitle: "Blockades & Captures",
-                                gradient: [Color(red: 0.95, green: 0.68, blue: 0.12), Color(red: 0.74, green: 0.44, blue: 0.06)],
-                                iconSeat: .yellow,
-                                systemIcon: "shield.lefthalf.filled"
+                                title: "COLLECTION VAULT",
+                                subtitle: "\(coordinator.settings.cosmetics.board.title)",
+                                gradient: [Color(red: 0.95, green: 0.68, blue: 0.12), Color(red: 0.72, green: 0.42, blue: 0.05)],
+                                systemIcon: "crown.fill"
                             ) {
                                 coordinator.audio.playUITap()
-                                coordinator.presentedSheet = .matchSetup(.passAndPlay, .master)
+                                coordinator.presentedSheet = .vault
                             }
                         }
 
-                        // Collection Vault Banner Tile
-                        Button {
-                            coordinator.audio.playUITap()
-                            coordinator.presentedSheet = .vault
-                        } label: {
-                            HStack(spacing: 14) {
-                                Image(coordinator.settings.cosmetics.board.thumbnailAssetName)
-                                    .resizable()
-                                    .scaledToFill()
-                                    .frame(width: 58, height: 58)
-                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .strokeBorder(RoyalTokens.burnishedGold, lineWidth: 1.5)
-                                    )
-
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text("COLLECTION VAULT")
-                                        .font(.system(size: 15, weight: .black, design: .rounded))
-                                        .foregroundStyle(RoyalTokens.softGold)
-                                    Text("\(coordinator.settings.cosmetics.board.title) • \(coordinator.settings.cosmetics.dice.title)")
-                                        .font(.caption)
-                                        .foregroundStyle(.white.opacity(0.85))
-                                        .lineLimit(1)
-                                }
-
-                                Spacer()
-
-                                Image(systemName: "chevron.right")
-                                    .font(.subheadline.weight(.bold))
-                                    .foregroundStyle(RoyalTokens.softGold)
-                            }
-                            .padding(14)
-                            .background(
-                                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                    .fill(RoyalTokens.navyCard)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                    .strokeBorder(RoyalTokens.burnishedGold.opacity(0.65), lineWidth: 2)
-                            )
-                            .shadow(color: .black.opacity(0.38), radius: 4, x: 0, y: 3)
-                        }
-                        .buttonStyle(.plain)
+                        equippedLoadoutStrip
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 12)
@@ -133,42 +90,141 @@ struct LobbyView: View {
         }
     }
 
-    private var topBar: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 6) {
-                LudoStarCrownTokenBadge(seat: .red, size: 28)
-                Text("LUDO ROYALE")
-                    .font(.system(size: 14, weight: .black, design: .rounded))
-                    .foregroundStyle(RoyalTokens.softGold)
+    // MARK: - Top Player Profile Bar
+
+    private func topProfileBar(profile: OfflinePlayerProfile) -> some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 10) {
+                Button {
+                    coordinator.audio.playUITap()
+                    coordinator.presentedSheet = .profile
+                } label: {
+                    HStack(spacing: 9) {
+                        ZStack {
+                            Circle()
+                                .fill(
+                                    LinearGradient(
+                                        colors: [RoyalTokens.softGold, Color(red: 0.74, green: 0.50, blue: 0.10)],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
+                                )
+                            Circle()
+                                .fill(RoyalTokens.navyCard)
+                                .padding(2.5)
+                            Image(systemName: profile.avatar.systemSymbolName)
+                                .font(.system(size: 18, weight: .bold))
+                                .foregroundStyle(RoyalTokens.softGold)
+                        }
+                        .frame(width: 44, height: 44)
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 5) {
+                                Text(profile.displayName)
+                                    .font(.system(size: 14, weight: .black, design: .rounded))
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1)
+
+                                Text("LV.\(profile.level)")
+                                    .font(.system(size: 10, weight: .black, design: .rounded))
+                                    .foregroundStyle(Color.black)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1.5)
+                                    .background(RoyalTokens.burnishedGold, in: Capsule())
+                                    .monospacedDigit()
+                            }
+
+                            ZStack(alignment: .leading) {
+                                Capsule()
+                                    .fill(Color.black.opacity(0.45))
+                                    .frame(width: 96, height: 6)
+                                Capsule()
+                                    .fill(RoyalTokens.startButtonTop)
+                                    .frame(width: max(8, 96 * profile.levelProgressFraction), height: 6)
+                            }
+                        }
+                    }
+                    .padding(.trailing, 10)
+                    .padding(.vertical, 3)
+                    .padding(.leading, 3)
+                    .background(Color.black.opacity(0.34), in: Capsule())
+                    .overlay(Capsule().strokeBorder(RoyalTokens.burnishedGold.opacity(0.48), lineWidth: 1.2))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Player Profile: \(profile.displayName), Level \(profile.level)")
+
+                Spacer(minLength: 4)
+
+                LudoStarTopSquareButton(
+                    systemName: "chart.bar.fill",
+                    accessibilityTitle: "Player Stats"
+                ) {
+                    coordinator.audio.playUITap()
+                    coordinator.presentedSheet = .profile
+                }
+
+                LudoStarTopSquareButton(
+                    systemName: "doc.text.magnifyingglass",
+                    badgeAlert: AppLogger.shared.hasUnreadCrashOrError,
+                    accessibilityTitle: "Diagnostic and Crash Logs"
+                ) {
+                    coordinator.audio.playUITap()
+                    coordinator.presentedSheet = .logs
+                }
+
+                LudoStarTopSquareButton(
+                    systemName: "gearshape.fill",
+                    accessibilityTitle: "Settings"
+                ) {
+                    coordinator.audio.playUITap()
+                    coordinator.presentedSheet = .settings(inMatch: false)
+                }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(Color.black.opacity(0.32), in: Capsule())
-            .overlay(Capsule().strokeBorder(RoyalTokens.subtleRim, lineWidth: 1))
 
-            Spacer()
-
-            LudoStarTopSquareButton(
-                systemName: "doc.text.magnifyingglass",
-                badgeAlert: AppLogger.shared.hasUnreadCrashOrError,
-                accessibilityTitle: "Diagnostic and Crash Logs"
-            ) {
-                coordinator.audio.playUITap()
-                coordinator.presentedSheet = .logs
-            }
-
-            LudoStarTopSquareButton(
-                systemName: "gearshape.fill",
-                accessibilityTitle: "Settings"
-            ) {
-                coordinator.audio.playUITap()
-                coordinator.presentedSheet = .settings(inMatch: false)
+            // Offline Coins & Gems Strip
+            HStack(spacing: 10) {
+                miniBalanceCapsule(
+                    icon: "circle.hexagongrid.fill",
+                    tint: RoyalTokens.burnishedGold,
+                    value: profile.coins,
+                    label: "Coins"
+                )
+                miniBalanceCapsule(
+                    icon: "diamond.fill",
+                    tint: Color(red: 0.34, green: 0.86, blue: 1.0),
+                    value: profile.gems,
+                    label: "Gems"
+                )
+                Spacer()
             }
         }
     }
 
+    private func miniBalanceCapsule(icon: String, tint: Color, value: Int, label: String) -> some View {
+        Button {
+            coordinator.audio.playUITap()
+            coordinator.presentedSheet = .profile
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(tint)
+                Text("\(value)")
+                    .font(.system(size: 13, weight: .black, design: .rounded))
+                    .foregroundStyle(.white)
+                    .monospacedDigit()
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 5)
+            .background(Color.black.opacity(0.32), in: Capsule())
+            .overlay(Capsule().strokeBorder(RoyalTokens.subtleRim, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(value) \(label)")
+    }
+
     private var heroCrest: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 6) {
             ZStack {
                 HStack(spacing: -10) {
                     LudoStarCrownTokenBadge(seat: .green, size: 38)
@@ -176,15 +232,15 @@ struct LobbyView: View {
                     Image("crown_emblem")
                         .resizable()
                         .scaledToFit()
-                        .frame(width: 82, height: 82)
+                        .frame(width: 80, height: 80)
                         .zIndex(1)
                     LudoStarCrownTokenBadge(seat: .yellow, size: 38)
                         .offset(y: 8)
                 }
             }
 
-            Text("LUDO STAR EDITION")
-                .font(.system(size: 26, weight: .black, design: .rounded))
+            Text("LUDO ROYALE")
+                .font(.system(size: 27, weight: .black, design: .rounded))
                 .foregroundStyle(
                     LinearGradient(
                         colors: [Color.white, RoyalTokens.softGold, RoyalTokens.burnishedGold],
@@ -193,8 +249,13 @@ struct LobbyView: View {
                     )
                 )
                 .shadow(color: .black.opacity(0.55), radius: 2, x: 0, y: 2)
+
+            Text("CLASSIC • QUICK • ARROW • MASTER")
+                .font(.system(size: 11, weight: .heavy, design: .rounded))
+                .foregroundStyle(RoyalTokens.softGold.opacity(0.86))
+                .tracking(0.8)
         }
-        .padding(.top, 4)
+        .padding(.top, 2)
     }
 
     private var crashAlertBanner: some View {
@@ -208,10 +269,10 @@ struct LobbyView: View {
                     .foregroundStyle(RoyalTokens.warningAmber)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Diagnostic / Crash Report Captured")
-                        .font(.subheadline.weight(.bold))
+                        .font(.system(size: 14, weight: .bold, design: .rounded))
                         .foregroundStyle(.white)
                     Text("Tap to view & copy full log for Antigravity")
-                        .font(.caption)
+                        .font(.system(size: 12, weight: .medium, design: .rounded))
                         .foregroundStyle(.white.opacity(0.8))
                 }
                 Spacer()
@@ -240,8 +301,8 @@ struct LobbyView: View {
                     .foregroundStyle(RoyalTokens.softGold)
                 Spacer()
                 Text("TURN \(saved.turnNumber)")
-                    .font(.system(size: 11, weight: .heavy))
-                    .foregroundStyle(.white.opacity(0.75))
+                    .font(.system(size: 11, weight: .heavy, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.78))
                     .monospacedDigit()
             }
 
@@ -306,7 +367,6 @@ struct LobbyView: View {
         title: String,
         subtitle: String,
         gradient: [Color],
-        iconSeat: Seat,
         systemIcon: String,
         action: @escaping () -> Void
     ) -> some View {
@@ -330,7 +390,7 @@ struct LobbyView: View {
                         .multilineTextAlignment(.center)
 
                     Text(subtitle)
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 11, weight: .bold, design: .rounded))
                         .foregroundStyle(.white.opacity(0.90))
                         .multilineTextAlignment(.center)
                         .lineLimit(1)
@@ -338,7 +398,7 @@ struct LobbyView: View {
             }
             .padding(.vertical, 18)
             .padding(.horizontal, 10)
-            .frame(maxWidth: .infinity, minHeight: 142)
+            .frame(maxWidth: .infinity, minHeight: 140)
             .background(
                 ZStack(alignment: .top) {
                     RoundedRectangle(cornerRadius: 20, style: .continuous)
@@ -349,7 +409,6 @@ struct LobbyView: View {
                                 endPoint: .bottom
                             )
                         )
-                    // Subtle glossy top highlight
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
                         .fill(Color.white.opacity(0.16))
                         .frame(height: 44)
@@ -368,6 +427,51 @@ struct LobbyView: View {
                     )
             )
             .shadow(color: .black.opacity(0.45), radius: 4, x: 0, y: 4)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var equippedLoadoutStrip: some View {
+        Button {
+            coordinator.audio.playUITap()
+            coordinator.presentedSheet = .vault
+        } label: {
+            HStack(spacing: 12) {
+                Image(coordinator.settings.cosmetics.board.thumbnailAssetName)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 50, height: 50)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(RoyalTokens.burnishedGold, lineWidth: 1.5)
+                    )
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("EQUIPPED TABLETOP LOADOUT")
+                        .font(.system(size: 11, weight: .black, design: .rounded))
+                        .foregroundStyle(RoyalTokens.softGold)
+                    Text("\(coordinator.settings.cosmetics.board.title) • \(coordinator.settings.cosmetics.dice.title) • \(coordinator.settings.cosmetics.soldier.title)")
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.88))
+                        .lineLimit(1)
+                }
+
+                Spacer()
+
+                Image(systemName: "chevron.right")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(RoyalTokens.softGold)
+            }
+            .padding(12)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(RoyalTokens.navyCard)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(RoyalTokens.burnishedGold.opacity(0.45), lineWidth: 1.5)
+            )
         }
         .buttonStyle(.plain)
     }

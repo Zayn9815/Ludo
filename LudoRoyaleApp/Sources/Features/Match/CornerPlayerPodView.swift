@@ -1,7 +1,7 @@
 import SwiftUI
 import LudoCore
 
-/// Radial pie-wedge shape sweeping clockwise from 12 o'clock for Ludo Star's green avatar countdown wipe (`IMG_1406.png`).
+/// Radial pie-wedge shape sweeping clockwise from 12 o'clock for Ludo Star's green avatar countdown wipe.
 private struct RadialPieWedgeShape: Shape {
     var progress: Double
 
@@ -29,92 +29,122 @@ private struct RadialPieWedgeShape: Shape {
     }
 }
 
-/// Authentic Ludo Star corner player unit (`IMG_1406`, `IMG_1409`–`IMG_1412`):
-/// - Circular portrait avatar (`58x58`) with metallic gold outer rim, vibrant team inner ring,
-///   and translucent green radial pie-slice countdown timer overlay (`IMG_1406.png`).
-/// - Crisp name tag above (bottom seats) or below (top seats) + mini rolled-dice history icons (`[6]`, `[1]`).
-/// - Adjacent speech-bubble Dice Pod (`◀` on left seats, `▶` on right seats):
-///   - Live 3D `DiceTrayRealityView` when `isActiveTurn == true`
-///   - Dimmed static speech-bubble pod showing the seat's last rolled face when inactive (`IMG_1410.png`).
+/// Authentic Ludo Star corner player unit with STRICT FIXED HEIGHT (`114 pt`) so adding/removing
+/// stacked `[6]`, `[6, 4]` chips shifts `BoardRealityView` by `0.0 px`!
+/// - Reports its exact `75x66 pt` Dice Pod slot rect via `CornerDiceSlotFramesKey` so the single persistent
+///   `DiceTrayRealityView` mounted at `MatchScreenView` root floats directly over the active player's pod slot.
+/// - Tappable queued dice chips (`>= 44x44 pt` hit expansion) with glowing gold border on `selectedRollIndex`
+///   and `380 ms` crimson horizontal shake + fade on `[6, 6, 6]` burn.
+/// - Displays 4 Crown finish pips (or 1 in Quick Mode), Capture-Gate locked/unlocked badge, and vector emote speech bubbles.
 struct CornerPlayerPodView: View {
+    static let fixedUnitHeight: CGFloat = 114
+
     let seatConfig: PlayerSeatConfig?
     let seat: Seat
+    let avatarSymbolName: String?
     let isTopRow: Bool
     let isLeftColumn: Bool
     let isActiveTurn: Bool
-    let showIdleCrownInPod: Bool
-    let canHumanRoll: Bool
     let lastRolledFace: Int?
-    let currentTurnRolls: [Int]
-    let cosmetics: EquippedCosmetics
-    let diceAnimator: DiceRollPhysicsAnimator
+    let pendingRolls: [Int]
+    let selectedRollIndex: Int
+    let burnedTripleSixRolls: [Int]
+    let finishedPawnsCount: Int
+    let requiredPawnsCount: Int
+    let enforcesCaptureGate: Bool
+    let isCaptureGateUnlocked: Bool
+    let activeEmote: TabletopEmote?
     let timerModel: TurnTimerModel
-    let is3DPaused: Bool
     let showRiskMicroDot: Bool
-    let onDicePodTouchDown: (Double) -> Void
+    let onSelectPendingRoll: (Int) -> Void
+
+    @State private var burnShakePhase: CGFloat = 0
+    @State private var burnOpacity: Double = 1.0
 
     var body: some View {
         if let seatConfig {
-            VStack(alignment: isLeftColumn ? .leading : .trailing, spacing: 4) {
+            VStack(alignment: isLeftColumn ? .leading : .trailing, spacing: 2) {
                 if !isTopRow {
-                    // Bottom seats: mini rolled-dice strip + player name sit right above avatar (IMG_1409, IMG_1411)
-                    if isActiveTurn && !currentTurnRolls.isEmpty {
-                        miniDiceHistoryRow
-                    }
-                    playerNameTag(seatConfig.name)
+                    reservedQueuedDiceStrip
+                    nameAndProgressRow(seatConfig.name)
                 }
 
                 HStack(spacing: 8) {
                     if isLeftColumn {
                         circularAvatar(for: seatConfig)
-                        dicePodSlot
+                        dicePodSlotAnchor
                     } else {
-                        dicePodSlot
+                        dicePodSlotAnchor
                         circularAvatar(for: seatConfig)
                     }
                 }
+                .frame(height: DiceTrayRealityView.podHeight)
 
                 if isTopRow {
-                    // Top seats: player name + mini rolled-dice strip sit right below avatar (IMG_1409, IMG_1410)
-                    playerNameTag(seatConfig.name)
-                    if isActiveTurn && !currentTurnRolls.isEmpty {
-                        miniDiceHistoryRow
-                    }
+                    nameAndProgressRow(seatConfig.name)
+                    reservedQueuedDiceStrip
+                }
+            }
+            .frame(height: Self.fixedUnitHeight)
+            .overlay(alignment: isTopRow ? .bottom : .top) {
+                if let activeEmote {
+                    emoteSpeechBubble(activeEmote)
+                        .offset(y: isTopRow ? 26 : -26)
+                        .transition(.scale(scale: 0.7).combined(with: .opacity))
+                        .zIndex(10)
+                }
+            }
+            .animation(.spring(response: 0.24, dampingFraction: 0.74), value: activeEmote)
+            .onChange(of: burnedTripleSixRolls) { _, newBurned in
+                guard !newBurned.isEmpty else {
+                    burnShakePhase = 0
+                    burnOpacity = 1.0
+                    return
+                }
+                burnShakePhase = 0
+                burnOpacity = 1.0
+                withAnimation(.linear(duration: 0.34)) {
+                    burnShakePhase = 1.0
+                }
+                withAnimation(.easeIn(duration: 0.38)) {
+                    burnOpacity = 0.08
                 }
             }
         } else {
-            // Empty corner in 2P / 3P games stays completely clean like IMG_1406!
+            // Empty corner in 2P / 3P games preserves exact 114 pt height for 0.0 px board stability
             Color.clear
-                .frame(width: 140, height: 84)
+                .frame(width: 142, height: Self.fixedUnitHeight)
                 .allowsHitTesting(false)
         }
     }
 
-    // MARK: - Circular Portrait Avatar + Green Pie-Slice Countdown Timer (IMG_1406)
+    // MARK: - Circular Portrait Avatar + Green Pie-Slice Countdown Timer
 
     private func circularAvatar(for config: PlayerSeatConfig) -> some View {
         let teamColor = RoyalTokens.color(for: seat)
+        let symbol = config.controller == .bot
+            ? "cpu.fill"
+            : (avatarSymbolName ?? "person.fill")
+
         return ZStack {
-            // Outer metallic gold ring
             Circle()
                 .fill(
                     LinearGradient(
                         colors: [
-                            Color(red: 0.98, green: 0.84, blue: 0.34),
-                            Color(red: 0.72, green: 0.50, blue: 0.10)
+                            Color(red: 0.99, green: 0.86, blue: 0.36),
+                            Color(red: 0.74, green: 0.50, blue: 0.10)
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
                 )
 
-            // Soft sky-silver portrait backdrop
             Circle()
                 .fill(
                     LinearGradient(
                         colors: [
-                            Color(red: 0.84, green: 0.90, blue: 0.98),
-                            Color(red: 0.70, green: 0.78, blue: 0.90)
+                            Color(red: 0.24, green: 0.16, blue: 0.30),
+                            Color(red: 0.14, green: 0.09, blue: 0.19)
                         ],
                         startPoint: .top,
                         endPoint: .bottom
@@ -122,24 +152,20 @@ struct CornerPlayerPodView: View {
                 )
                 .padding(4)
 
-            // Clean Ludo Star white player head-and-shoulders silhouette (or Bot badge)
-            Image(systemName: config.controller == .bot ? "desktopcomputer" : "person.fill")
-                .font(.system(size: config.controller == .bot ? 22 : 30, weight: .bold))
-                .foregroundStyle(.white)
-                .offset(y: config.controller == .bot ? 0 : 4)
+            Image(systemName: symbol)
+                .font(.system(size: 22, weight: .bold))
+                .foregroundStyle(config.controller == .bot ? Color.white.opacity(0.92) : RoyalTokens.softGold)
                 .clipShape(Circle().inset(by: 4))
 
-            // Authentic Ludo Star green radial pie-slice countdown wipe overlay (IMG_1406.png)
             if isActiveTurn && timerModel.isActive && timerModel.activeSeat == seat {
                 RadialPieWedgeShape(progress: timerModel.progress)
                     .fill(
                         (timerModel.progress < 0.22 ? RoyalTokens.dangerCrimson : Color(red: 0.22, green: 0.94, blue: 0.28))
-                            .opacity(0.68)
+                            .opacity(0.66)
                     )
                     .padding(4)
             }
 
-            // Crisp team-colored inner ring
             Circle()
                 .strokeBorder(teamColor, lineWidth: 3.5)
                 .padding(2.5)
@@ -150,48 +176,67 @@ struct CornerPlayerPodView: View {
         .accessibilityLabel("\(config.name), \(seat.defaultName)\(isActiveTurn ? ", active turn" : "")")
     }
 
-    // MARK: - Active 3D Dice Pod vs Dimmed Last-Roll Speech Pod (IMG_1410)
+    // MARK: - Persistent 75x66 Dice Pod Slot Anchor + Inactive Dimmed Last-Roll Pod
 
-    @ViewBuilder
-    private var dicePodSlot: some View {
-        if isActiveTurn {
-            DiceTrayRealityView(
-                animator: diceAnimator,
-                cosmetics: cosmetics,
-                seat: seat,
-                pointerOnLeft: isLeftColumn,
-                showIdleCrownBadge: showIdleCrownInPod,
-                canRoll: canHumanRoll,
-                isPaused: is3DPaused,
-                onTouchDown: onDicePodTouchDown
-            )
-        } else if let lastFace = lastRolledFace {
-            let pointerWidth: CGFloat = 9
-            ZStack {
-                LudoStarSpeechPodShape(pointerOnLeft: isLeftColumn)
-                    .fill(RoyalTokens.color(for: seat).opacity(0.36))
+    private var dicePodSlotAnchor: some View {
+        ZStack {
+            if isActiveTurn {
+                // The single persistent pre-warmed `DiceTrayRealityView` floats directly over this exact 75x66 rect!
+                Color.clear
+            } else if let lastFace = lastRolledFace {
+                ZStack {
+                    LudoStarSpeechPodShape(pointerOnLeft: isLeftColumn)
+                        .fill(RoyalTokens.color(for: seat).opacity(0.34))
 
-                StaticBeveledDieFaceView(face: lastFace, dimmed: true)
-                    .padding(.top, 9)
-                    .padding(.bottom, 9)
-                    .padding(.leading, isLeftColumn ? (pointerWidth + 9) : 9)
-                    .padding(.trailing, isLeftColumn ? 9 : (pointerWidth + 9))
-            }
-            .frame(width: 72, height: 62)
-            .allowsHitTesting(false)
-        } else {
-            Color.clear
-                .frame(width: 72, height: 62)
+                    StaticBeveledDieFaceView(face: lastFace, dimmed: true)
+                        .padding(.top, 10)
+                        .padding(.bottom, 10)
+                        .padding(.leading, isLeftColumn ? (DiceTrayRealityView.pointerWidth + 10) : 10)
+                        .padding(.trailing, isLeftColumn ? 10 : (DiceTrayRealityView.pointerWidth + 10))
+                }
                 .allowsHitTesting(false)
+            } else {
+                LudoStarSpeechPodShape(pointerOnLeft: isLeftColumn)
+                    .fill(Color.black.opacity(0.18))
+                    .allowsHitTesting(false)
+            }
         }
+        .frame(width: DiceTrayRealityView.podWidth, height: DiceTrayRealityView.podHeight)
+        .background(
+            GeometryReader { geo in
+                Color.clear.preference(
+                    key: CornerDiceSlotFramesKey.self,
+                    value: [seat: geo.frame(in: .named("MatchRootSpace"))]
+                )
+            }
+        )
     }
 
-    private func playerNameTag(_ name: String) -> some View {
-        HStack(spacing: 4) {
+    // MARK: - Fixed 20pt Player Name + 4 Crown Pips + Capture-Gate Status Badge
+
+    private func nameAndProgressRow(_ name: String) -> some View {
+        HStack(spacing: 5) {
             Text(name)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 12, weight: .bold, design: .rounded))
                 .foregroundStyle(.white)
                 .lineLimit(1)
+
+            // Crown finish pips (4 in Classic/Arrow/Master, 1 in Quick)
+            HStack(spacing: 2) {
+                ForEach(0..<max(1, requiredPawnsCount), id: \.self) { idx in
+                    Circle()
+                        .fill(idx < finishedPawnsCount ? RoyalTokens.burnishedGold : Color.white.opacity(0.22))
+                        .frame(width: 5.5, height: 5.5)
+                }
+            }
+
+            // Capture-Gate unlock crossed-swords / lock indicator (Quick & Master)
+            if enforcesCaptureGate {
+                Image(systemName: isCaptureGateUnlocked ? "shield.checkered" : "lock.fill")
+                    .font(.system(size: 9, weight: .heavy))
+                    .foregroundStyle(isCaptureGateUnlocked ? RoyalTokens.successEmerald : RoyalTokens.warningAmber)
+                    .accessibilityLabel(isCaptureGateUnlocked ? "Home Gate Unlocked" : "Home Gate Locked")
+            }
 
             if showRiskMicroDot {
                 Circle()
@@ -200,28 +245,99 @@ struct CornerPlayerPodView: View {
                     .accessibilityHidden(true)
             }
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 2)
-        .background(Color.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+        .padding(.horizontal, 7)
+        .frame(height: 20)
+        .background(Color.black.opacity(0.32), in: Capsule())
     }
 
-    private var miniDiceHistoryRow: some View {
-        HStack(spacing: 4) {
-            ForEach(Array(currentTurnRolls.enumerated()), id: \.offset) { _, face in
-                StaticBeveledDieFaceView(face: face, dimmed: false)
-                    .frame(width: 22, height: 22)
-                    .shadow(color: .black.opacity(0.4), radius: 1, x: 0, y: 1)
+    // MARK: - Permanently Reserved 24pt Queued Dice Strip (`0.0 px` Vertical Board Shift!)
+
+    private var reservedQueuedDiceStrip: some View {
+        ZStack(alignment: isLeftColumn ? .leading : .trailing) {
+            if !burnedTripleSixRolls.isEmpty {
+                // 380 ms crimson horizontal shake + fade on [6, 6, 6] burn
+                HStack(spacing: 5) {
+                    ForEach(Array(burnedTripleSixRolls.enumerated()), id: \.offset) { _, face in
+                        StaticBeveledDieFaceView(face: face, crimsonBurned: true)
+                            .frame(width: 22, height: 22)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .strokeBorder(RoyalTokens.dangerCrimson, lineWidth: 1.5)
+                            )
+                    }
+                }
+                .offset(x: sin(burnShakePhase * .pi * 6.0) * 7.0)
+                .opacity(burnOpacity)
+                .allowsHitTesting(false)
+            } else if isActiveTurn && !pendingRolls.isEmpty {
+                HStack(spacing: 2) {
+                    ForEach(Array(pendingRolls.enumerated()), id: \.offset) { idx, face in
+                        let isSelected = (idx == selectedRollIndex)
+                        Button {
+                            onSelectPendingRoll(idx)
+                        } label: {
+                            ZStack {
+                                StaticBeveledDieFaceView(face: face, dimmed: false)
+                                    .frame(width: 22, height: 22)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                            .strokeBorder(
+                                                isSelected ? RoyalTokens.burnishedGold : Color.clear,
+                                                lineWidth: 2.2
+                                            )
+                                    )
+                                    .shadow(
+                                        color: isSelected ? RoyalTokens.burnishedGold.opacity(0.75) : .black.opacity(0.35),
+                                        radius: isSelected ? 4 : 1,
+                                        x: 0,
+                                        y: 1
+                                    )
+                                    .scaleEffect(isSelected ? 1.08 : 0.96)
+                            }
+                            // >= 44pt vertical hit expansion while keeping compact 24pt visual strip height!
+                            .frame(width: 32, height: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Queued die \(face)\(isSelected ? ", selected" : "")")
+                    }
+                }
+                .frame(height: 24)
+            } else {
+                Color.clear
             }
         }
+        .frame(height: 24)
+    }
+
+    private func emoteSpeechBubble(_ emote: TabletopEmote) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: emote.systemSymbolName)
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(RoyalTokens.burnishedGold)
+            Text(emote.shortText)
+                .font(.system(size: 11, weight: .heavy, design: .rounded))
+                .foregroundStyle(.white)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(
+            Capsule()
+                .fill(Color(red: 0.16, green: 0.10, blue: 0.22).opacity(0.96))
+        )
+        .overlay(
+            Capsule()
+                .strokeBorder(RoyalTokens.burnishedGold, lineWidth: 1.5)
+        )
+        .shadow(color: .black.opacity(0.45), radius: 3, x: 0, y: 2)
+        .allowsHitTesting(false)
     }
 }
 
-/// Iconic Ludo Star animated glossy green-and-gold arrow (`IMG_1406`, `IMG_1409`, `IMG_1410`)
-/// pointing straight at the active human player's Dice Pod when waiting to roll!
+/// Iconic Ludo Star animated glossy green-and-gold arrow pointing straight at the active human player's Dice Pod!
 struct LudoStarRollPromptArrow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let pointsUp: Bool
-    @State private var bounce: Bool = false
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { timeline in
