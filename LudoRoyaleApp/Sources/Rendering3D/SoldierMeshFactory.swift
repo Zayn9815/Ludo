@@ -132,6 +132,7 @@ enum SoldierMeshFactory {
             indices.append(contentsOf: [base, base + 1, base + 2])
         }
 
+        @MainActor
         func buildMesh(name: String) -> MeshResource? {
             guard !positions.isEmpty, !indices.isEmpty else { return nil }
             var desc = MeshDescriptor(name: name)

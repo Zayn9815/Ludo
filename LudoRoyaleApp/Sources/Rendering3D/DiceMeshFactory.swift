@@ -8,6 +8,7 @@ import simd
 enum DiceMeshFactory {
     /// Generates a watertight beveled cube mesh (`halfExtent = size / 2`) with smooth edge normals
     /// and exact per-face UV coordinates mapped onto the 3x2 atlas built by `DiceTextureAtlasBuilder`.
+    @MainActor
     static func makeBeveledDieMesh(size: Float = 0.16, cornerRadius: Float = 0.026, subdivisions: Int = 10) -> MeshResource? {
         let half = size * 0.5
         let r = min(cornerRadius, half * 0.45)
@@ -124,6 +125,7 @@ enum DiceMeshFactory {
     }
 
     /// Builds a beveled square board plane (`1.0 x 1.0`) with explicit UV alignment to `BoardTextureCompositor`.
+    @MainActor
     static func makeExactBoardPlaneMesh(size: Float = 1.0) -> MeshResource? {
         let h = size * 0.5
         let positions: [SIMD3<Float>] = [

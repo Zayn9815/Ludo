@@ -267,7 +267,7 @@ final class AudioHapticsEngine {
                 relativeTime: 0
             )
             let pattern = try CHHapticPattern(events: [event], parameters: [])
-            let player = try hapticEngine.makePlayer(withPattern: pattern)
+            let player = try hapticEngine.makePlayer(with: pattern)
             try player.start(atTime: CHHapticTimeImmediate)
         } catch {
             // Ignore haptic failure in background/unsupported environments
