@@ -1,0 +1,90 @@
+name: Build Unsigned iOS IPA
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-unsigned-ipa:
+    runs-on: macos-26
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python & Pillow for Asset Verification
+        run: |
+          python3 -m venv .venv-ci
+          .venv-ci/bin/python -m pip install --upgrade pip
+          .venv-ci/bin/python -m pip install pillow
+
+      - name: Verify Assets, Alpha/Edge Halos & Info.plist Guardrails
+        run: |
+          .venv-ci/bin/python Scripts/verify_and_prepare_assets.py --check-only
+
+      - name: Run LudoCore Deterministic Unit & Statistical Tests
+        run: |
+          swift test --package-path Packages/LudoCore --verbose
+
+      - name: Install XcodeGen & Generate Xcode Project
+        run: |
+          brew list xcodegen || brew install xcodegen
+          xcodegen generate
+
+      - name: Build Unsigned Release iOS App
+        run: |
+          xcodebuild \
+            -project LudoRoyale.xcodeproj \
+            -scheme LudoRoyale \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build
+
+      - name: Package Unsigned IPA & Assert Size Under 144 MB
+        run: |
+          APP_PATH="build/Build/Products/Release-iphoneos/LudoRoyale.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "ERROR: Built .app bundle not found at $APP_PATH"
+            exit 1
+          fi
+          if [ ! -f "$APP_PATH/LudoRoyale" ]; then
+            echo "ERROR: Main executable missing inside $APP_PATH"
+            exit 1
+          fi
+
+          rm -rf Payload LudoRoyale-Unsigned.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/LudoRoyale.app
+          zip -qry LudoRoyale-Unsigned.ipa Payload
+
+          IPA_BYTES=$(stat -f%z LudoRoyale-Unsigned.ipa)
+          IPA_MB=$(awk "BEGIN {printf \"%.2f\", $IPA_BYTES / 1000000}")
+          echo "Packaged LudoRoyale-Unsigned.ipa: ${IPA_BYTES} bytes (${IPA_MB} MB)"
+
+          # Verify archive integrity
+          unzip -t LudoRoyale-Unsigned.ipa > /dev/null
+
+          # Strictly under 144 MB (no minimum floor)
+          MAX_BYTES=144000000
+          if [ "$IPA_BYTES" -ge "$MAX_BYTES" ]; then
+            echo "ERROR: IPA size ${IPA_BYTES} bytes exceeds 144 MB limit!"
+            exit 1
+          fi
+          echo "✓ IPA size verified strictly under 144 MB (${IPA_MB} MB)"
+
+      - name: Upload Unsigned IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LudoRoyale-Unsigned-IPA
+          path: LudoRoyale-Unsigned.ipa
+          retention-days: 30
