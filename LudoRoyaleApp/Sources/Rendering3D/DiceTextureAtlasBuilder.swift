@@ -12,7 +12,25 @@ enum DiceTextureAtlasBuilder {
     static let atlasWidth: CGFloat = 1536
     static let atlasHeight: CGFloat = 1024
 
+    private static var cachedTheme: DiceTheme?
+    private static var cachedMaterial: PhysicallyBasedMaterial?
+    private static var sharedDieMesh: MeshResource?
+
+    static func sharedBeveledMesh() -> MeshResource? {
+        if let sharedDieMesh { return sharedDieMesh }
+        let built = DiceMeshFactory.makeBeveledDieMesh(size: 0.16, cornerRadius: 0.026, subdivisions: 10)
+        sharedDieMesh = built
+        return built
+    }
+
     static func makeDiceMaterial(for theme: DiceTheme) -> PhysicallyBasedMaterial {
+        if cachedTheme == theme, let cachedMaterial {
+            return cachedMaterial
+        }
+        // Release previous dice theme texture immediately before building new one
+        cachedMaterial = nil
+        cachedTheme = nil
+
         var mat = PhysicallyBasedMaterial()
 
         if let cgImage = buildAlbedoAtlas(for: theme),
@@ -51,6 +69,8 @@ enum DiceTextureAtlasBuilder {
             mat.clearcoat = .init(floatLiteral: 0.95)
             mat.clearcoatRoughness = .init(floatLiteral: 0.05)
         }
+        cachedTheme = theme
+        cachedMaterial = mat
         return mat
     }
 

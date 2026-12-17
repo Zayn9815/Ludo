@@ -28,41 +28,51 @@ struct StealthZonePreviewCard: View {
                             .strokeBorder(RoyalTokens.subtleRim, lineWidth: 1.2)
                     )
 
-                VStack(spacing: 6) {
+                VStack(spacing: 5) {
                     // Dynamic Island bar
                     Capsule()
                         .fill(Color.white.opacity(0.16))
                         .frame(width: 34, height: 5)
-                        .padding(.top, 8)
+                        .padding(.top, 7)
+
+                    // Top corner avatars & speech pods
+                    HStack {
+                        HStack(spacing: 3) {
+                            Circle().fill(RoyalTokens.color(for: .green).opacity(0.6)).frame(width: 12, height: 12)
+                            RoundedRectangle(cornerRadius: 3).fill(RoyalTokens.color(for: .green).opacity(0.35)).frame(width: 14, height: 12)
+                        }
+                        Spacer()
+                        HStack(spacing: 3) {
+                            RoundedRectangle(cornerRadius: 3).fill(RoyalTokens.color(for: .yellow).opacity(0.35)).frame(width: 14, height: 12)
+                            Circle().fill(RoyalTokens.color(for: .yellow).opacity(0.6)).frame(width: 12, height: 12)
+                        }
+                    }
+                    .padding(.horizontal, 12)
 
                     // 15x15 Board silhouette
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(RoyalTokens.navyCard)
                         .overlay(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8)
+                                .strokeBorder(Color.white.opacity(0.18), lineWidth: 1)
                         )
-                        .frame(width: 92, height: 92)
+                        .frame(width: 108, height: 104)
 
-                    // Bottom corner pods + Dice Pod silhouette
-                    HStack(spacing: 6) {
-                        RoundedRectangle(cornerRadius: 4)
-                            .fill(RoyalTokens.color(for: .red).opacity(0.35))
-                            .frame(width: 28, height: 18)
-                        RoundedRectangle(cornerRadius: 5)
-                            .fill(RoyalTokens.burnishedGold.opacity(0.28))
-                            .overlay(
-                                Image(systemName: "die.face.5.fill")
-                                    .font(.system(size: 10))
-                                    .foregroundStyle(RoyalTokens.champagneText.opacity(0.8))
-                            )
-                            .frame(width: 30, height: 22)
-                        RoundedRectangle(cornerRadius: 4)
-                            .fill(RoyalTokens.color(for: .blue).opacity(0.35))
-                            .frame(width: 28, height: 18)
+                    // Bottom corner avatars & speech pods
+                    HStack {
+                        HStack(spacing: 3) {
+                            Circle().fill(RoyalTokens.color(for: .red).opacity(0.75)).frame(width: 12, height: 12)
+                            RoundedRectangle(cornerRadius: 3).fill(RoyalTokens.color(for: .red).opacity(0.65)).frame(width: 14, height: 12)
+                        }
+                        Spacer()
+                        HStack(spacing: 3) {
+                            RoundedRectangle(cornerRadius: 3).fill(RoyalTokens.color(for: .blue).opacity(0.35)).frame(width: 14, height: 12)
+                            Circle().fill(RoyalTokens.color(for: .blue).opacity(0.6)).frame(width: 12, height: 12)
+                        }
                     }
+                    .padding(.horizontal, 12)
 
-                    Spacer(minLength: 8)
+                    Spacer(minLength: 10)
 
                     // Home Indicator bar
                     Capsule()
@@ -78,8 +88,8 @@ struct StealthZonePreviewCard: View {
             .frame(maxWidth: .infinity)
 
             Text(disguised
-                 ? "Active capture region stays clear of the bottom system home bar and only listens during Stage 1."
-                 : "Invisible strip sits clear of the iOS Home Indicator and ignores touches outside Stage 1 rolling.")
+                 ? "Active capture region stays clear of the corner pods and home bar, listening only during Stage 1."
+                 : "Invisible strip sits clear of all 4 corner Dice Pods and the iOS Home Indicator, active only during Stage 1.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }
@@ -94,75 +104,59 @@ struct StealthZonePreviewCard: View {
         case .lowerBottomStrip:
             VStack {
                 Spacer()
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
                     .fill(RoyalTokens.burnishedGold.opacity(0.42))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
                             .strokeBorder(RoyalTokens.burnishedGold, lineWidth: 1.5)
                     )
-                    .frame(height: 22)
+                    .frame(height: 18)
                     .padding(.horizontal, 6)
-                    .padding(.bottom, 12)
+                    .padding(.bottom, 11)
             }
         case .bottomLeftRail:
             HStack {
-                VStack {
-                    Spacer()
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(RoyalTokens.burnishedGold.opacity(0.42))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .strokeBorder(RoyalTokens.burnishedGold, lineWidth: 1.5)
-                        )
-                        .frame(width: 18, height: 84)
-                        .padding(.leading, 4)
-                        .padding(.bottom, 12)
-                }
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(RoyalTokens.burnishedGold.opacity(0.42))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .strokeBorder(RoyalTokens.burnishedGold, lineWidth: 1.5)
+                    )
+                    .frame(width: 16, height: 74)
+                    .padding(.leading, 3)
                 Spacer()
             }
         case .bottomRightRail:
             HStack {
                 Spacer()
-                VStack {
-                    Spacer()
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(RoyalTokens.burnishedGold.opacity(0.42))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .strokeBorder(RoyalTokens.burnishedGold, lineWidth: 1.5)
-                        )
-                        .frame(width: 18, height: 84)
-                        .padding(.trailing, 4)
-                        .padding(.bottom, 12)
-                }
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(RoyalTokens.burnishedGold.opacity(0.42))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .strokeBorder(RoyalTokens.burnishedGold, lineWidth: 1.5)
+                    )
+                    .frame(width: 16, height: 74)
+                    .padding(.trailing, 3)
             }
         case .bothSideLowerRails:
             HStack {
-                VStack {
-                    Spacer()
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(RoyalTokens.burnishedGold.opacity(0.42))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .strokeBorder(RoyalTokens.burnishedGold, lineWidth: 1.5)
-                        )
-                        .frame(width: 16, height: 84)
-                        .padding(.leading, 4)
-                        .padding(.bottom, 12)
-                }
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(RoyalTokens.burnishedGold.opacity(0.42))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .strokeBorder(RoyalTokens.burnishedGold, lineWidth: 1.5)
+                    )
+                    .frame(width: 15, height: 74)
+                    .padding(.leading, 3)
                 Spacer()
-                VStack {
-                    Spacer()
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(RoyalTokens.burnishedGold.opacity(0.42))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .strokeBorder(RoyalTokens.burnishedGold, lineWidth: 1.5)
-                        )
-                        .frame(width: 16, height: 84)
-                        .padding(.trailing, 4)
-                        .padding(.bottom, 12)
-                }
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(RoyalTokens.burnishedGold.opacity(0.42))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .strokeBorder(RoyalTokens.burnishedGold, lineWidth: 1.5)
+                    )
+                    .frame(width: 15, height: 74)
+                    .padding(.trailing, 3)
             }
         }
     }

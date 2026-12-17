@@ -3,12 +3,25 @@ import LudoCore
 
 @main
 struct LudoRoyaleApp: App {
+    @Environment(\.scenePhase) private var scenePhase
     @State private var coordinator = AppCoordinator()
 
     var body: some Scene {
         WindowGroup {
             RootContainerView(coordinator: coordinator)
                 .preferredColorScheme(.dark)
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            switch newPhase {
+            case .active:
+                AppLogger.shared.markForegroundActive()
+            case .background:
+                AppLogger.shared.markCleanBackgroundOrExit()
+            case .inactive:
+                break
+            @unknown default:
+                break
+            }
         }
     }
 }
@@ -26,14 +39,43 @@ private struct RootContainerView: View {
                 LobbyView(coordinator: coordinator)
             }
         }
-        .sheet(item: $bindableCoordinator.presentedSheet) { destination in
-            switch destination {
-            case .matchSetup(let mode, let variant):
+        .fullScreenCover(
+            isPresented: Binding(
+                get: {
+                    if case .matchSetup = coordinator.presentedSheet { return true }
+                    return false
+                },
+                set: { presented in
+                    if !presented, case .matchSetup = coordinator.presentedSheet {
+                        coordinator.presentedSheet = nil
+                    }
+                }
+            )
+        ) {
+            if case .matchSetup(let mode, let variant) = coordinator.presentedSheet {
                 MatchSetupSheet(coordinator: coordinator, initialMode: mode, initialVariant: variant)
+            }
+        }
+        .sheet(
+            item: Binding(
+                get: {
+                    if case .matchSetup = coordinator.presentedSheet { return nil }
+                    return coordinator.presentedSheet
+                },
+                set: { newVal in
+                    coordinator.presentedSheet = newVal
+                }
+            )
+        ) { destination in
+            switch destination {
+            case .matchSetup:
+                EmptyView()
             case .vault:
                 VaultView(coordinator: coordinator)
             case .settings(let inMatch):
                 SettingsView(coordinator: coordinator, isInMatch: inMatch)
+            case .logs:
+                DiagnosticLogsView(audioStatusSummary: coordinator.audio.diagnosticStatusSummary)
             }
         }
     }

@@ -188,56 +188,68 @@ def verify_phase2_assets(generate_thumbs: bool) -> None:
 
 
 def draw_mini_ludo_grid_overlay(thumb) -> None:
-    """Draws an exact miniature 15x15 Ludo grid preview onto a 512x512 Vault board thumbnail."""
+    """Draws an exact miniature 15x15 Ludo Star grid preview onto a 512x512 Vault board thumbnail."""
     from PIL import Image, ImageDraw
 
     overlay = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
     tile = 512.0 / 15.0
 
+    # White cross track bands
+    draw.rectangle([6 * tile, 0, 9 * tile, 512], fill=(248, 249, 250, 215))
+    draw.rectangle([0, 6 * tile, 512, 9 * tile], fill=(248, 249, 250, 215))
+
     # Corner yard frames: Red (BL), Green (TL), Yellow (TR), Blue (BR)
     yards = [
-        (0, 9, (196, 40, 52, 165)),
-        (0, 0, (32, 148, 76, 165)),
-        (9, 0, (218, 165, 32, 165)),
-        (9, 9, (34, 106, 206, 165)),
+        (0, 9, (240, 54, 41, 235), (183, 50, 38, 245), (125, 31, 24, 250)),
+        (0, 0, (33, 178, 76, 235), (30, 139, 67, 245), (19, 93, 44, 250)),
+        (9, 0, (255, 209, 26, 235), (197, 155, 23, 245), (142, 110, 14, 250)),
+        (9, 9, (20, 133, 238, 235), (29, 104, 185, 245), (17, 70, 128, 250)),
     ]
-    for col, row, rgba in yards:
+    for col, row, outer_rgba, inner_rgba, well_rgba in yards:
         x0, y0 = col * tile, row * tile
         x1, y1 = (col + 6) * tile, (row + 6) * tile
-        draw.rectangle([x0 + 2, y0 + 2, x1 - 2, y1 - 2], fill=rgba, outline=(245, 215, 130, 220), width=2)
-        inset = tile * 0.9
-        draw.rectangle([x0 + inset, y0 + inset, x1 - inset, y1 - inset], fill=(250, 246, 236, 175))
+        draw.rectangle([x0, y0, x1, y1], fill=outer_rgba, outline=(28, 28, 32, 230), width=1)
+        inset = tile * 0.68
+        draw.rounded_rectangle([x0 + inset, y0 + inset, x1 - inset, y1 - inset], radius=int(tile * 0.52), fill=inner_rgba)
+        well_r = tile * 0.48
+        for lr, lc in ((1.85, 1.85), (1.85, 4.15), (4.15, 1.85), (4.15, 4.15)):
+            wx, wy = (col + lc) * tile, (row + lr) * tile
+            draw.ellipse([wx - well_r, wy - well_r, wx + well_r, wy + well_r], fill=well_rgba)
 
-    # Colored Home Stretches
+    # Colored Home Stretches & Start Squares
     home_lanes = [
-        ([(7, r) for r in range(9, 14)], (196, 40, 52, 180)),
-        ([(c, 7) for c in range(1, 6)], (32, 148, 76, 180)),
-        ([(7, r) for r in range(1, 6)], (218, 165, 32, 180)),
-        ([(c, 7) for c in range(9, 14)], (34, 106, 206, 180)),
+        ([(7, r) for r in range(9, 14)] + [(6, 13)], (240, 54, 41, 235)),
+        ([(c, 7) for c in range(1, 6)] + [(1, 6)], (33, 178, 76, 235)),
+        ([(7, r) for r in range(1, 6)] + [(8, 1)], (255, 209, 26, 235)),
+        ([(c, 7) for c in range(9, 14)] + [(13, 8)], (20, 133, 238, 235)),
     ]
     for coords, rgba in home_lanes:
         for c, r in coords:
             draw.rectangle([c * tile, r * tile, (c + 1) * tile, (r + 1) * tile], fill=rgba)
 
-    # Crisp 15x15 track lines
+    # Star safe squares
+    for c, r in ((2, 8), (6, 2), (12, 6), (8, 12)):
+        draw.rectangle([c * tile, r * tile, (c + 1) * tile, (r + 1) * tile], fill=(199, 184, 179, 235))
+
+    # Crisp 15x15 dark track grid lines
     for i in range(16):
         pos = i * tile
         if 6 <= i <= 9:
-            draw.line([(pos, 0), (pos, 512)], fill=(255, 245, 215, 130), width=1)
-            draw.line([(0, pos), (512, pos)], fill=(255, 245, 215, 130), width=1)
+            draw.line([(pos, 0), (pos, 512)], fill=(28, 28, 32, 220), width=1)
+            draw.line([(0, pos), (512, pos)], fill=(28, 28, 32, 220), width=1)
         else:
-            draw.line([(pos, 6 * tile), (pos, 9 * tile)], fill=(255, 245, 215, 130), width=1)
-            draw.line([(6 * tile, pos), (9 * tile, pos)], fill=(255, 245, 215, 130), width=1)
+            draw.line([(pos, 6 * tile), (pos, 9 * tile)], fill=(28, 28, 32, 220), width=1)
+            draw.line([(6 * tile, pos), (9 * tile, pos)], fill=(28, 28, 32, 220), width=1)
 
     # Center 3x3 home triangles
     cx, cy = 7.5 * tile, 7.5 * tile
     tl, tr, br, bl = (6 * tile, 6 * tile), (9 * tile, 6 * tile), (9 * tile, 9 * tile), (6 * tile, 9 * tile)
-    draw.polygon([bl, br, (cx, cy)], fill=(196, 40, 52, 205))
-    draw.polygon([tl, bl, (cx, cy)], fill=(32, 148, 76, 205))
-    draw.polygon([tl, tr, (cx, cy)], fill=(218, 165, 32, 205))
-    draw.polygon([tr, br, (cx, cy)], fill=(34, 106, 206, 205))
-    draw.rectangle([tl[0], tl[1], br[0], br[1]], outline=(245, 215, 130, 230), width=2)
+    draw.polygon([bl, br, (cx, cy)], fill=(240, 54, 41, 245))
+    draw.polygon([tl, bl, (cx, cy)], fill=(33, 178, 76, 245))
+    draw.polygon([tl, tr, (cx, cy)], fill=(255, 209, 26, 245))
+    draw.polygon([tr, br, (cx, cy)], fill=(20, 133, 238, 245))
+    draw.rectangle([tl[0], tl[1], br[0], br[1]], outline=(28, 28, 32, 230), width=1)
 
     composited = Image.alpha_composite(thumb.convert("RGBA"), overlay).convert("RGB")
     thumb.paste(composited)

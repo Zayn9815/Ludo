@@ -54,11 +54,11 @@ struct StealthTapOverlayView: UIViewRepresentable {
 
         private func activeZoneRects() -> [CGRect] {
             let b = bounds
-            // Stay cleanly clear of the iOS Home Indicator gesture inset at the bottom edge
             let bottomSafe = max(safeAreaInsets.bottom, 16)
             switch placement {
             case .lowerBottomStrip:
-                let stripHeight: CGFloat = 54
+                // Sits in the dedicated open margin below the bottom player row & above Home Indicator
+                let stripHeight: CGFloat = 44
                 return [
                     CGRect(
                         x: 0,
@@ -68,38 +68,38 @@ struct StealthTapOverlayView: UIViewRepresentable {
                     )
                 ]
             case .bottomLeftRail:
-                let railHeight = b.height * 0.42
+                let railHeight = b.height * 0.34
                 return [
                     CGRect(
                         x: 0,
-                        y: b.height - bottomSafe - railHeight,
-                        width: 56,
+                        y: b.height * 0.33,
+                        width: 44,
                         height: railHeight
                     )
                 ]
             case .bottomRightRail:
-                let railHeight = b.height * 0.42
+                let railHeight = b.height * 0.34
                 return [
                     CGRect(
-                        x: b.width - 56,
-                        y: b.height - bottomSafe - railHeight,
-                        width: 56,
+                        x: b.width - 44,
+                        y: b.height * 0.33,
+                        width: 44,
                         height: railHeight
                     )
                 ]
             case .bothSideLowerRails:
-                let railHeight = b.height * 0.42
+                let railHeight = b.height * 0.34
                 return [
                     CGRect(
                         x: 0,
-                        y: b.height - bottomSafe - railHeight,
-                        width: 52,
+                        y: b.height * 0.33,
+                        width: 44,
                         height: railHeight
                     ),
                     CGRect(
-                        x: b.width - 52,
-                        y: b.height - bottomSafe - railHeight,
-                        width: 52,
+                        x: b.width - 44,
+                        y: b.height * 0.33,
+                        width: 44,
                         height: railHeight
                     )
                 ]

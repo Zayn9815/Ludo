@@ -111,16 +111,16 @@ def synth_dice_shake() -> list[float]:
     return out
 
 
-def synth_pawn_hop() -> list[float]:
-    """Crisp ceramic/wood pawn hop base note (dynamically pitch-shifted per tile hop in AVAudioEngine)."""
+def synth_pawn_hop(pitch_mult: float = 1.0) -> list[float]:
+    """Crisp ceramic/wood pawn hop note pre-pitched cleanly per consecutive tile hop."""
     duration = 0.11
     n = int(SAMPLE_RATE * duration)
     out = [0.0] * n
     for i in range(n):
         t = i / SAMPLE_RATE
         attack = min(1.0, t / 0.0025)
-        # Gentle upward woody pop chirp
-        f = 460.0 + 180.0 * math.exp(-36.0 * t)
+        # Gentle upward woody pop chirp scaled by exact musical step pitch
+        f = (460.0 + 180.0 * math.exp(-36.0 * t)) * pitch_mult
         s = (
             0.62 * math.sin(2.0 * math.pi * f * t) * math.exp(-34.0 * t)
             + 0.25 * math.sin(2.0 * math.pi * (f * 2.02) * t) * math.exp(-52.0 * t)
@@ -345,25 +345,32 @@ def synth_royal_ambient_loop() -> tuple[list[float], list[float]]:
     return left, right
 
 
+def write_wav_dual_mono(path: Path, samples: list[float], sample_rate: int = SAMPLE_RATE) -> None:
+    write_wav_stereo(path, samples, samples, sample_rate=sample_rate)
+
+
 def main() -> None:
     AUDIO_DIR.mkdir(parents=True, exist_ok=True)
 
     # Surface-matched dice bounces (3 variations each for wood, marble, felt)
     for surface in ("wood", "marble", "felt"):
         for v in range(3):
-            write_wav_mono(AUDIO_DIR / f"dice_bounce_{surface}_{v}.wav", synth_dice_bounce(surface, v))
+            write_wav_dual_mono(AUDIO_DIR / f"dice_bounce_{surface}_{v}.wav", synth_dice_bounce(surface, v))
 
-    write_wav_mono(AUDIO_DIR / "dice_shake.wav", synth_dice_shake())
-    write_wav_mono(AUDIO_DIR / "pawn_hop.wav", synth_pawn_hop())
-    write_wav_mono(AUDIO_DIR / "blockade_clink.wav", synth_blockade_clink())
-    write_wav_mono(AUDIO_DIR / "capture_impact.wav", synth_capture_impact())
-    write_wav_mono(AUDIO_DIR / "capture_zip_tick.wav", synth_capture_zip_tick())
-    write_wav_mono(AUDIO_DIR / "safe_star_chime.wav", synth_safe_star_chime())
-    write_wav_mono(AUDIO_DIR / "triple_six_fizzle.wav", synth_triple_six_fizzle())
-    write_wav_mono(AUDIO_DIR / "blocked_shake.wav", synth_blocked_shake())
-    write_wav_mono(AUDIO_DIR / "home_fanfare.wav", synth_home_fanfare())
-    write_wav_mono(AUDIO_DIR / "victory_fanfare.wav", synth_victory_fanfare())
-    write_wav_mono(AUDIO_DIR / "ui_tap.wav", synth_ui_tap())
+    write_wav_dual_mono(AUDIO_DIR / "dice_shake.wav", synth_dice_shake())
+    write_wav_dual_mono(AUDIO_DIR / "pawn_hop.wav", synth_pawn_hop(1.0))
+    for step_idx in range(7):
+        pitch_mult = 2.0 ** ((step_idx * 95.0) / 1200.0)
+        write_wav_dual_mono(AUDIO_DIR / f"pawn_hop_{step_idx}.wav", synth_pawn_hop(pitch_mult))
+    write_wav_dual_mono(AUDIO_DIR / "blockade_clink.wav", synth_blockade_clink())
+    write_wav_dual_mono(AUDIO_DIR / "capture_impact.wav", synth_capture_impact())
+    write_wav_dual_mono(AUDIO_DIR / "capture_zip_tick.wav", synth_capture_zip_tick())
+    write_wav_dual_mono(AUDIO_DIR / "safe_star_chime.wav", synth_safe_star_chime())
+    write_wav_dual_mono(AUDIO_DIR / "triple_six_fizzle.wav", synth_triple_six_fizzle())
+    write_wav_dual_mono(AUDIO_DIR / "blocked_shake.wav", synth_blocked_shake())
+    write_wav_dual_mono(AUDIO_DIR / "home_fanfare.wav", synth_home_fanfare())
+    write_wav_dual_mono(AUDIO_DIR / "victory_fanfare.wav", synth_victory_fanfare())
+    write_wav_dual_mono(AUDIO_DIR / "ui_tap.wav", synth_ui_tap())
 
     # Warm royal ambient music loop (compress to .m4a if ffmpeg is available, else lean 24kHz stereo .wav)
     left, right = synth_royal_ambient_loop()

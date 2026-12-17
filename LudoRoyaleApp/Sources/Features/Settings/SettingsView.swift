@@ -114,12 +114,37 @@ struct SettingsView: View {
                     }
                 }
 
+                Section("Diagnostics & Logs") {
+                    NavigationLink {
+                        DiagnosticLogsView(audioStatusSummary: coordinator.audio.diagnosticStatusSummary)
+                    } label: {
+                        HStack {
+                            Label("Crash, Error & Event Logs", systemImage: "doc.text.magnifyingglass")
+                            Spacer()
+                            if AppLogger.shared.hasUnreadCrashOrError {
+                                Text("New")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(RoyalTokens.dangerCrimson, in: Capsule())
+                            } else {
+                                Text("\(AppLogger.shared.entries.count)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
+                        }
+                        .frame(minHeight: 44)
+                    }
+                }
+
                 Section("About") {
                     // 5 rapid taps on the Version row silently triggers the hidden Director Panel.
                     HStack {
                         Text("Version")
                         Spacer()
-                        Text("1.0 (1)")
+                        Text("1.1 (2)")
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
                     }

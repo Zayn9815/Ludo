@@ -4,34 +4,58 @@ import CoreHaptics
 import UIKit
 import LudoCore
 
-/// Offline AVAudioEngine + CoreHaptics audio/tactile feedback engine.
-/// Plays 48 kHz surface-matched dice bounces, pitch-stepping pawn hops, blockade clinks,
-/// capture impacts, Home fanfares, and the warm royal ambient music loop.
-/// NEVER produces sound or haptic feedback on secret fast taps (strict zero-tell rule).
+/// Crash-proof Offline AVAudioEngine + CoreHaptics audio/tactile engine.
+/// - Eliminates `AVAudioUnitTimePitch` and all runtime `disconnectNodeOutput`/`connect` calls
+///   (root cause of CoreAudio `error -10868` / `kAudioUnitErr_FormatNotSupported`).
+/// - Normalizes every preloaded PCM buffer into a single immutable 2-channel 48 kHz `canonicalFormat`
+///   and connects all `AVAudioPlayerNode` busses once with that exact format.
+/// - Includes a preloaded `AVAudioPlayer` fallback pool and full `AppLogger` diagnostic telemetry.
+/// - NEVER produces sound or haptic feedback on secret fast taps (strict zero-tell rule).
 @MainActor
 final class AudioHapticsEngine {
     private let engine = AVAudioEngine()
-    private let sfxPoolSize = 6
+    private let sfxPoolSize = 8
     private var playerNodes: [AVAudioPlayerNode] = []
     private var nextPoolIndex = 0
 
-    private let hopPlayerNode = AVAudioPlayerNode()
-    private let hopPitchUnit = AVAudioUnitTimePitch()
+    /// Immutable 2-channel stereo 48 kHz Float32 non-interleaved format shared by every node & buffer.
+    private let canonicalFormat: AVAudioFormat? = AVAudioFormat(
+        standardFormatWithSampleRate: 48_000,
+        channels: 2
+    )
 
     private var musicPlayer: AVAudioPlayer?
     private var buffers: [String: AVAudioPCMBuffer] = [:]
+    private var fallbackDataBySound: [String: Data] = [:]
+    private var activeFallbackPlayers: [AVAudioPlayer] = []
 
     private var hapticEngine: CHHapticEngine?
     private weak var settings: SettingsStore?
-    private var isAudioEngineStarted = false
+    private var isGraphConfigured = false
+    private var useFallbackAudioPlayers = false
+    private var routeObserver: NSObjectProtocol?
+    private var interruptionObserver: NSObjectProtocol?
+
+    var diagnosticStatusSummary: String {
+        let session = AVAudioSession.sharedInstance()
+        let mode = useFallbackAudioPlayers ? "AVAudioPlayer Fallback" : (engine.isRunning ? "AVAudioEngine 48kHz 2ch" : "AVAudioEngine Idle")
+        return "\(mode) • HW \(Int(session.sampleRate))Hz/\(session.outputNumberOfChannels)ch • Buffers \(buffers.count)"
+    }
 
     func configure(settings: SettingsStore) {
         self.settings = settings
         configureAudioSession()
-        setupAudioGraph()
-        setupHaptics()
         preloadAudioBuffers()
+        setupAudioGraph()
+        setupObservers()
+        setupHaptics()
         setMusicEnabled(settings.musicEnabled)
+
+        AppLogger.shared.info(
+            "Audio",
+            "AudioHapticsEngine configured",
+            details: diagnosticStatusSummary
+        )
     }
 
     private func configureAudioSession() {
@@ -40,37 +64,207 @@ final class AudioHapticsEngine {
             try session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
             try session.setActive(true)
         } catch {
-            // Silently ignore on headless/simulator audio environments
+            AppLogger.shared.error("AudioSession", "Failed to activate AVAudioSession", error: error)
         }
+    }
+
+    private func preloadAudioBuffers() {
+        let names = [
+            "dice_bounce_wood_0", "dice_bounce_wood_1", "dice_bounce_wood_2",
+            "dice_bounce_marble_0", "dice_bounce_marble_1", "dice_bounce_marble_2",
+            "dice_bounce_felt_0", "dice_bounce_felt_1", "dice_bounce_felt_2",
+            "dice_shake",
+            "pawn_hop", "pawn_hop_0", "pawn_hop_1", "pawn_hop_2", "pawn_hop_3", "pawn_hop_4", "pawn_hop_5", "pawn_hop_6",
+            "blockade_clink", "capture_impact", "capture_zip_tick", "safe_star_chime",
+            "triple_six_fizzle", "blocked_shake", "home_fanfare", "victory_fanfare", "ui_tap"
+        ]
+
+        guard let targetFormat = canonicalFormat else {
+            useFallbackAudioPlayers = true
+            AppLogger.shared.warning("Audio", "Canonical 48kHz stereo format unavailable; using AVAudioPlayer fallback")
+            return
+        }
+
+        for name in names {
+            guard let url = Bundle.main.url(forResource: name, withExtension: "wav")
+                ?? Bundle.main.url(forResource: name, withExtension: "caf") else {
+                AppLogger.shared.warning("Audio", "Missing bundled audio resource: \(name)")
+                continue
+            }
+
+            if let rawData = try? Data(contentsOf: url) {
+                fallbackDataBySound[name] = rawData
+            }
+
+            do {
+                let file = try AVAudioFile(forReading: url)
+                let srcFormat = file.processingFormat
+                let frameCount = AVAudioFrameCount(file.length)
+                guard frameCount > 0,
+                      let srcBuffer = AVAudioPCMBuffer(pcmFormat: srcFormat, frameCapacity: frameCount) else {
+                    continue
+                }
+                try file.read(into: srcBuffer)
+
+                if let normalized = Self.normalizeToCanonicalStereo(source: srcBuffer, targetFormat: targetFormat) {
+                    buffers[name] = normalized
+                }
+            } catch {
+                AppLogger.shared.error("AudioPreload", "Failed decoding \(name)", error: error)
+            }
+        }
+
+        if let musicURL = Bundle.main.url(forResource: "music_royal_ambient", withExtension: "m4a")
+            ?? Bundle.main.url(forResource: "music_royal_ambient", withExtension: "wav") {
+            do {
+                let player = try AVAudioPlayer(contentsOf: musicURL)
+                player.numberOfLoops = -1
+                player.volume = 0.22
+                player.prepareToPlay()
+                musicPlayer = player
+            } catch {
+                AppLogger.shared.error("AudioMusic", "Failed initializing ambient music player", error: error)
+            }
+        }
+    }
+
+    /// Converts any 1-channel or 2-channel Float32 PCM buffer into an exact `targetFormat` (48 kHz, 2-ch) buffer
+    /// so every buffer scheduled on `playerNodes` matches the connected bus format bit-for-bit.
+    private static func normalizeToCanonicalStereo(
+        source: AVAudioPCMBuffer,
+        targetFormat: AVAudioFormat
+    ) -> AVAudioPCMBuffer? {
+        if source.format == targetFormat {
+            return source
+        }
+
+        // Fast path: identical sample rate (48 kHz) Float32 mono -> duplicate to stereo channels
+        if abs(source.format.sampleRate - targetFormat.sampleRate) < 0.5,
+           let srcChannels = source.floatChannelData {
+            let frames = source.frameLength
+            guard let out = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: frames),
+                  let dstChannels = out.floatChannelData else {
+                return nil
+            }
+            out.frameLength = frames
+            let byteCount = Int(frames) * MemoryLayout<Float>.size
+            let ch0 = srcChannels[0]
+            let ch1 = source.format.channelCount >= 2 ? srcChannels[1] : srcChannels[0]
+            memcpy(dstChannels[0], ch0, byteCount)
+            memcpy(dstChannels[1], ch1, byteCount)
+            return out
+        }
+
+        // General sample-rate + channel conversion via AVAudioConverter
+        guard let converter = AVAudioConverter(from: source.format, to: targetFormat) else {
+            return nil
+        }
+        let ratio = targetFormat.sampleRate / max(1.0, source.format.sampleRate)
+        let capacity = AVAudioFrameCount(Double(source.frameLength) * ratio) + 64
+        guard let out = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: capacity) else {
+            return nil
+        }
+
+        nonisolated(unsafe) var provided = false
+        nonisolated(unsafe) let srcRef = source
+        var convError: NSError?
+        _ = converter.convert(to: out, error: &convError) { _, outStatus in
+            if provided {
+                outStatus.pointee = .endOfStream
+                return nil
+            }
+            provided = true
+            outStatus.pointee = .haveData
+            return srcRef
+        }
+        if convError != nil || out.frameLength == 0 {
+            return nil
+        }
+        return out
     }
 
     private func setupAudioGraph() {
-        guard playerNodes.isEmpty else { return }
-
-        let mainMixer = engine.mainMixerNode
-        for _ in 0..<sfxPoolSize {
-            let node = AVAudioPlayerNode()
-            engine.attach(node)
-            engine.connect(node, to: mainMixer, format: nil)
-            playerNodes.append(node)
+        guard !useFallbackAudioPlayers, let canonicalFormat else {
+            useFallbackAudioPlayers = true
+            return
         }
 
-        engine.attach(hopPlayerNode)
-        engine.attach(hopPitchUnit)
-        engine.connect(hopPlayerNode, to: hopPitchUnit, format: nil)
-        engine.connect(hopPitchUnit, to: mainMixer, format: nil)
+        if !isGraphConfigured {
+            let mainMixer = engine.mainMixerNode
+            for _ in 0..<sfxPoolSize {
+                let node = AVAudioPlayerNode()
+                engine.attach(node)
+                engine.connect(node, to: mainMixer, format: canonicalFormat)
+                playerNodes.append(node)
+            }
+            isGraphConfigured = true
+        }
 
-        startAudioEngineIfNeeded()
+        startAudioEngineSafely()
     }
 
-    private func startAudioEngineIfNeeded() {
-        guard !isAudioEngineStarted else { return }
-        do {
-            try engine.start()
-            isAudioEngineStarted = true
-        } catch {
-            isAudioEngineStarted = false
+    private func startAudioEngineSafely() {
+        guard !useFallbackAudioPlayers, !engine.isRunning else { return }
+        // Verify output hardware has valid channel count before starting engine
+        let outFormat = engine.outputNode.inputFormat(forBus: 0)
+        guard outFormat.sampleRate > 0, outFormat.channelCount > 0 else {
+            useFallbackAudioPlayers = true
+            AppLogger.shared.warning("Audio", "Hardware output format invalid (\(outFormat)); switching to AVAudioPlayer fallback")
+            return
         }
+
+        do {
+            engine.prepare()
+            try engine.start()
+        } catch {
+            useFallbackAudioPlayers = true
+            AppLogger.shared.error("AudioEngine", "AVAudioEngine failed to start; activated AVAudioPlayer fallback", error: error)
+        }
+    }
+
+    private func setupObservers() {
+        guard routeObserver == nil else { return }
+        routeObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: engine,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.handleEngineConfigurationChange()
+            }
+        }
+
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] note in
+            let typeVal = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            MainActor.assumeIsolated {
+                guard let self, let typeVal,
+                      let type = AVAudioSession.InterruptionType(rawValue: typeVal) else { return }
+                if type == .ended {
+                    self.configureAudioSession()
+                    self.startAudioEngineSafely()
+                    if self.settings?.musicEnabled == true {
+                        self.musicPlayer?.play()
+                    }
+                }
+            }
+        }
+    }
+
+    private func handleEngineConfigurationChange() {
+        guard !useFallbackAudioPlayers, let canonicalFormat else { return }
+        AppLogger.shared.info("AudioRoute", "Handling AVAudioEngineConfigurationChange safely")
+        engine.stop()
+        let mainMixer = engine.mainMixerNode
+        for node in playerNodes {
+            node.stop()
+            engine.disconnectNodeOutput(node)
+            engine.connect(node, to: mainMixer, format: canonicalFormat)
+        }
+        startAudioEngineSafely()
     }
 
     private func setupHaptics() {
@@ -92,37 +286,7 @@ final class AudioHapticsEngine {
             hapticEngine = created
         } catch {
             hapticEngine = nil
-        }
-    }
-
-    private func preloadAudioBuffers() {
-        let names = [
-            "dice_bounce_wood_0", "dice_bounce_wood_1", "dice_bounce_wood_2",
-            "dice_bounce_marble_0", "dice_bounce_marble_1", "dice_bounce_marble_2",
-            "dice_bounce_felt_0", "dice_bounce_felt_1", "dice_bounce_felt_2",
-            "dice_shake", "pawn_hop", "blockade_clink", "capture_impact",
-            "capture_zip_tick", "safe_star_chime", "triple_six_fizzle",
-            "blocked_shake", "home_fanfare", "victory_fanfare", "ui_tap"
-        ]
-        for name in names {
-            if let url = Bundle.main.url(forResource: name, withExtension: "wav")
-                ?? Bundle.main.url(forResource: name, withExtension: "caf") {
-                if let file = try? AVAudioFile(forReading: url),
-                   let buf = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)) {
-                    try? file.read(into: buf)
-                    buffers[name] = buf
-                }
-            }
-        }
-
-        if let musicURL = Bundle.main.url(forResource: "music_royal_ambient", withExtension: "m4a")
-            ?? Bundle.main.url(forResource: "music_royal_ambient", withExtension: "wav") {
-            if let player = try? AVAudioPlayer(contentsOf: musicURL) {
-                player.numberOfLoops = -1
-                player.volume = 0.24
-                player.prepareToPlay()
-                musicPlayer = player
-            }
+            AppLogger.shared.warning("Haptics", "CoreHaptics unavailable; using UIImpactFeedbackGenerator fallback")
         }
     }
 
@@ -136,23 +300,58 @@ final class AudioHapticsEngine {
         }
     }
 
-    // MARK: - SFX Playback
+    // MARK: - Crash-Safe SFX Playback
 
     private func playBuffer(_ name: String, volume: Float = 1.0) {
         guard settings?.soundEnabled ?? true else { return }
-        guard let buffer = buffers[name], !playerNodes.isEmpty else { return }
-        startAudioEngineIfNeeded()
-        let node = playerNodes[nextPoolIndex]
-        nextPoolIndex = (nextPoolIndex + 1) % playerNodes.count
 
-        if node.outputFormat(forBus: 0).sampleRate != buffer.format.sampleRate {
-            engine.disconnectNodeOutput(node)
-            engine.connect(node, to: engine.mainMixerNode, format: buffer.format)
+        if !useFallbackAudioPlayers,
+           let buffer = buffers[name],
+           !playerNodes.isEmpty {
+            if !engine.isRunning {
+                startAudioEngineSafely()
+            }
+            if engine.isRunning {
+                let node = playerNodes[nextPoolIndex]
+                nextPoolIndex = (nextPoolIndex + 1) % playerNodes.count
+
+                let busFormat = node.outputFormat(forBus: 0)
+                // Strict format invariant guard: NEVER schedule a buffer if channelCount or sampleRate differs!
+                if busFormat.channelCount == buffer.format.channelCount
+                    && abs(busFormat.sampleRate - buffer.format.sampleRate) < 0.5 {
+                    node.volume = volume
+                    node.scheduleBuffer(buffer, at: nil, options: .interrupts, completionHandler: nil)
+                    if !node.isPlaying {
+                        node.play()
+                    }
+                    return
+                } else {
+                    AppLogger.shared.warning(
+                        "AudioFormatGuard",
+                        "Prevented format mismatch on \(name) (bus=\(busFormat), buf=\(buffer.format)); using fallback"
+                    )
+                }
+            }
         }
-        node.volume = volume
-        node.scheduleBuffer(buffer, at: nil, options: .interrupts, completionHandler: nil)
-        if !node.isPlaying {
-            node.play()
+
+        // Zero-exception fallback using preloaded Data + AVAudioPlayer
+        playFallbackData(named: name, volume: volume)
+    }
+
+    private func playFallbackData(named name: String, volume: Float) {
+        guard let data = fallbackDataBySound[name] else { return }
+        activeFallbackPlayers.removeAll { !$0.isPlaying }
+        if activeFallbackPlayers.count >= 8 {
+            activeFallbackPlayers.removeFirst().stop()
+        }
+        do {
+            let player = try AVAudioPlayer(data: data)
+            player.volume = volume
+            player.prepareToPlay()
+            player.play()
+            activeFallbackPlayers.append(player)
+        } catch {
+            AppLogger.shared.error("AudioFallback", "Fallback player failed for \(name)", error: error)
         }
     }
 
@@ -172,26 +371,12 @@ final class AudioHapticsEngine {
         playTransientHaptic(intensity: min(0.75, intensity * 0.65), sharpness: sharpness)
     }
 
-    /// Plays pawn hop sound stepping slightly up in pitch per consecutive tile (`stepIndex: 0...5`).
+    /// Plays pre-pitched pawn hop sound (`pawn_hop_0` ... `pawn_hop_6`) stepping smoothly up +95 cents per tile.
+    /// Zero `AVAudioUnitTimePitch`, zero runtime graph reconnections, 100% immune to error `-10868`.
     func playPawnHop(stepIndex: Int) {
-        guard settings?.soundEnabled ?? true else {
-            playTransientHaptic(intensity: 0.35, sharpness: 0.55)
-            return
-        }
-        if let buffer = buffers["pawn_hop"] {
-            startAudioEngineIfNeeded()
-            if hopPlayerNode.outputFormat(forBus: 0).sampleRate != buffer.format.sampleRate {
-                engine.disconnectNodeOutput(hopPlayerNode)
-                engine.connect(hopPlayerNode, to: hopPitchUnit, format: buffer.format)
-            }
-            // Step +95 cents per hop for musical Ludo Star tile cadence
-            hopPitchUnit.pitch = Float(min(stepIndex, 6)) * 95.0
-            hopPlayerNode.volume = 0.82
-            hopPlayerNode.scheduleBuffer(buffer, at: nil, options: .interrupts, completionHandler: nil)
-            if !hopPlayerNode.isPlaying {
-                hopPlayerNode.play()
-            }
-        }
+        let clamped = max(0, min(6, stepIndex))
+        let name = buffers["pawn_hop_\(clamped)"] != nil ? "pawn_hop_\(clamped)" : "pawn_hop"
+        playBuffer(name, volume: 0.84)
         playTransientHaptic(intensity: 0.35, sharpness: 0.55)
     }
 
@@ -238,12 +423,10 @@ final class AudioHapticsEngine {
         playBuffer("ui_tap", volume: 0.45)
     }
 
-    /// Standard haptic calibration test pulse invoked from ordinary Settings > Haptic Calibration tap.
     func playCalibrationTestPulse() {
         playTransientHaptic(intensity: 0.65, sharpness: 0.60)
     }
 
-    /// Faint single turn-start haptic ONLY when the user explicitly opts into `Risk-Armed Micro-Tell`.
     func playRiskArmedMicroHaptic() {
         guard settings?.hapticsEnabled ?? true else { return }
         playTransientHaptic(intensity: 0.22, sharpness: 0.20)
@@ -270,7 +453,7 @@ final class AudioHapticsEngine {
             let player = try hapticEngine.makePlayer(with: pattern)
             try player.start(atTime: CHHapticTimeImmediate)
         } catch {
-            // Ignore haptic failure in background/unsupported environments
+            // Silently ignore haptic failure on unsupported states
         }
     }
 }

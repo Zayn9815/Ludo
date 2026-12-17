@@ -5,18 +5,17 @@ import RealityKit
 import simd
 import LudoCore
 
-/// Owns and updates the 3D RealityKit board scene:
-/// - Strongly retains its `SceneEvents.Update` `EventSubscription` so updates never deallocate on device.
-/// - Pauses all per-frame animations cleanly when full sheets (like Vault/Settings) cover the board.
-/// - Releases old 2K board `TextureResource` references immediately on theme switches (< ~80 MB active RAM).
-/// - Renders dead-center sculpted 3D pawns, Safe-Square mini-grouping, glowing Twin Blockade shields,
-///   selectable highlight rings, landing preview markers, tile-by-tile hop arcs, and backward capture zips.
+/// Owns and updates the 3D RealityKit Ludo Star board scene:
+/// - Near-top-down overhead camera (`~2.5°` tilt) filling the square board viewport edge-to-edge
+///   with zero trapezoid distortion while showcasing 3D token depth and smooth parabolic hop arcs.
+/// - Unlit high-contrast `2048x2048` board surface so whites stay pure crisp `#F8F9FA` and colors pop
+///   identically to Ludo Star (`IMG_1406`–`IMG_1412`), paired with directional lighting on 3D tokens.
+/// - Strongly retains `SceneEvents.Update` subscription and frees old 2K textures on theme switches.
 @MainActor
 final class BoardSceneController {
     let rootAnchor = AnchorEntity(world: .zero)
 
     private var boardPlaneEntity: ModelEntity?
-    private var boardFrameEntity: ModelEntity?
     private var pawnEntities: [Int: Entity] = [:]
     private var selectionRings: [Int: ModelEntity] = [:]
     private var landingMarkers: [ModelEntity] = []
@@ -26,10 +25,8 @@ final class BoardSceneController {
     private var activeSoldierTheme: SoldierTheme?
     private var isBuilt = false
 
-    // Strongly retained RealityKit frame subscription (critical device lifecycle safeguard)
     private var updateSubscription: EventSubscription?
 
-    // Active animation tracks
     struct PawnHopAnimation {
         let pawnId: Int
         let seat: Seat
@@ -52,10 +49,10 @@ final class BoardSceneController {
     var highlightedPawnIds: Set<Int> = []
     var currentMatchState: MatchState?
 
-    // Shared small indicator meshes (reused across pawns/markers)
-    private let ringMesh = MeshResource.generateCylinder(height: 0.003, radius: 0.031)
-    private let landingBeaconMesh = MeshResource.generateCylinder(height: 0.005, radius: 0.025)
-    private let shieldMesh = MeshResource.generateCylinder(height: 0.004, radius: 0.036)
+    private let landingBeaconMesh = MeshResource.generateCylinder(height: 0.005, radius: 0.022)
+    private let shieldMesh = MeshResource.generateCylinder(height: 0.004, radius: 0.035)
+    private var haloPlaneMesh: MeshResource?
+    private var haloMaterial: UnlitMaterial?
 
     func buildSceneIfNeeded(cosmetics: EquippedCosmetics, state: MatchState) {
         guard !isBuilt else {
@@ -66,46 +63,37 @@ final class BoardSceneController {
         isBuilt = true
         currentMatchState = state
 
-        // 1. Subtle ~16° elevated 3D perspective camera framing the square 15x15 board edge-to-edge
+        // 1. Edge-to-edge overhead camera (`1.0 x 1.0` board fills the entire square viewport!)
+        // Distance 1.80m with 31.3° vertical FOV frames [-0.502, +0.502] edge-to-edge with zero wasted margin.
         let camera = PerspectiveCamera()
-        camera.camera.fieldOfViewInDegrees = 37
-        let camPos = SIMD3<Float>(0, 1.56, 0.44)
-        camera.look(at: SIMD3<Float>(0, -0.01, 0.02), from: camPos, relativeTo: nil)
+        camera.camera.fieldOfViewInDegrees = 31.3
+        camera.look(at: SIMD3<Float>(0, 0.0, 0.0), from: SIMD3<Float>(0, 1.80, 0.055), relativeTo: nil)
         rootAnchor.addChild(camera)
 
-        // 2. Warm key directional light with soft shadows + cool royal rim fill light
+        // 2. Bright balanced studio lighting for 3D gold rims & sculpted Vault pieces
         let keyLight = DirectionalLight()
-        keyLight.light.color = UIColor(red: 1.0, green: 0.96, blue: 0.90, alpha: 1.0)
-        keyLight.light.intensity = 2200
-        keyLight.shadow = DirectionalLightComponent.Shadow(maximumDistance: 4.0, depthBias: 0.004)
-        keyLight.look(at: .zero, from: SIMD3<Float>(-0.9, 2.2, 1.1), relativeTo: nil)
+        keyLight.light.color = .white
+        keyLight.light.intensity = 2400
+        keyLight.look(at: .zero, from: SIMD3<Float>(-0.6, 2.2, 0.9), relativeTo: nil)
         rootAnchor.addChild(keyLight)
 
         let fillLight = DirectionalLight()
-        fillLight.light.color = UIColor(red: 0.78, green: 0.86, blue: 1.0, alpha: 1.0)
-        fillLight.light.intensity = 950
-        fillLight.look(at: .zero, from: SIMD3<Float>(1.1, 1.6, -1.0), relativeTo: nil)
+        fillLight.light.color = UIColor(red: 0.94, green: 0.96, blue: 1.0, alpha: 1.0)
+        fillLight.light.intensity = 1500
+        fillLight.look(at: .zero, from: SIMD3<Float>(0.8, 2.0, -0.7), relativeTo: nil)
         rootAnchor.addChild(fillLight)
 
-        // 3. Beveled dark-mahogany & burnished-gold board plinth beneath the exact 1.0 x 1.0 board plane
-        var frameMat = PhysicallyBasedMaterial()
-        frameMat.baseColor = .init(tint: UIColor(red: 0.14, green: 0.10, blue: 0.08, alpha: 1.0))
-        frameMat.roughness = .init(floatLiteral: 0.35)
-        frameMat.metallic = .init(floatLiteral: 0.25)
-        let plinthMesh = MeshResource.generateBox(width: 1.05, height: 0.032, depth: 1.05, cornerRadius: 0.014)
-        let frame = ModelEntity(mesh: plinthMesh, materials: [frameMat])
-        frame.position = SIMD3(0, -0.017, 0)
-        rootAnchor.addChild(frame)
-        boardFrameEntity = frame
-
-        // 4. Exact 1.0 x 1.0 UV-mapped board plane holding the 2048x2048 composited TextureResource
+        // 3. Exact 1.0 x 1.0 UV-mapped board plane
         if let planeMesh = DiceMeshFactory.makeExactBoardPlaneMesh(size: 1.0) {
-            let plane = ModelEntity(mesh: planeMesh, materials: [SimpleMaterial()])
-            plane.position = SIMD3(0, 0.0005, 0)
+            let plane = ModelEntity(mesh: planeMesh, materials: [UnlitMaterial()])
+            plane.position = SIMD3(0, 0.0, 0)
             plane.name = "BoardPlane"
             rootAnchor.addChild(plane)
             boardPlaneEntity = plane
         }
+
+        haloPlaneMesh = DiceMeshFactory.makeExactBoardPlaneMesh(size: 0.078)
+        haloMaterial = SoldierMeshFactory.makeSelectionHaloMaterial()
 
         applyBoardTheme(cosmetics.board)
         rebuildPawns(for: state, soldierTheme: cosmetics.soldier)
@@ -124,15 +112,13 @@ final class BoardSceneController {
         activeBoardTheme = theme
         guard let plane = boardPlaneEntity else { return }
 
-        // Release previous board material/texture immediately before allocating the new 2K texture
+        // Release old 2K board texture immediately before assigning new one (< ~80 MB active RAM)
         plane.model?.materials = []
 
-        var mat = PhysicallyBasedMaterial()
+        var mat = UnlitMaterial()
         if let texture = BoardTextureCompositor.makeBoardTexture(for: theme) {
-            mat.baseColor = .init(tint: .white, texture: .init(texture))
+            mat.color = .init(tint: .white, texture: .init(texture))
         }
-        mat.roughness = .init(floatLiteral: theme == .mahoganyClub ? 0.32 : 0.42)
-        mat.metallic = .init(floatLiteral: theme == .obsidianNeon ? 0.18 : 0.05)
         plane.model?.materials = [mat]
     }
 
@@ -150,6 +136,9 @@ final class BoardSceneController {
         pawnEntities.removeAll()
         selectionRings.removeAll()
 
+        let hMesh = haloPlaneMesh ?? MeshResource.generateCylinder(height: 0.002, radius: 0.036)
+        let hMat = haloMaterial ?? UnlitMaterial(color: .white)
+
         for pawn in state.pawns {
             let entity = SoldierMeshFactory.makeSoldierEntity(
                 theme: soldierTheme,
@@ -160,9 +149,7 @@ final class BoardSceneController {
             rootAnchor.addChild(entity)
             pawnEntities[pawn.id] = entity
 
-            var ringMat = UnlitMaterial(color: UIColor(red: 1.0, green: 0.88, blue: 0.36, alpha: 0.92))
-            ringMat.blending = .transparent(opacity: .init(floatLiteral: 0.88))
-            let ring = ModelEntity(mesh: ringMesh, materials: [ringMat])
+            let ring = ModelEntity(mesh: hMesh, materials: [hMat])
             ring.isEnabled = false
             rootAnchor.addChild(ring)
             selectionRings[pawn.id] = ring
@@ -171,11 +158,9 @@ final class BoardSceneController {
         syncBoardPositions(from: state)
     }
 
-    /// Synchronizes all stationary pawns (with Safe-Square mini-grouping) and Master Mode Twin Blockade shields.
     func syncBoardPositions(from state: MatchState, excludingPawnIds: Set<Int> = []) {
         currentMatchState = state
 
-        // Group pawns sharing the same outer track or home stretch square for crisp mini-grouping
         struct SquareKey: Hashable {
             let isOuter: Bool
             let seatRaw: Int
@@ -219,9 +204,9 @@ final class BoardSceneController {
                     scale = Float(placement.scale)
                 }
             case .finished:
-                scale = 0.72
+                scale = 0.68
             case .base:
-                scale = 0.96
+                scale = 1.08
             }
 
             let worldPos = worldPosition(from: norm)
@@ -229,14 +214,15 @@ final class BoardSceneController {
             entity.scale = SIMD3<Float>(repeating: scale)
 
             if let ring = selectionRings[pawn.id] {
-                ring.position = SIMD3(worldPos.x, 0.003, worldPos.z)
+                let ringScale: Float = pawn.location.isInBase ? 1.12 : 1.0
+                ring.position = SIMD3(worldPos.x, 0.002, worldPos.z)
+                ring.scale = SIMD3(ringScale, 1.0, ringScale)
             }
         }
 
         updateBlockadeShields(for: state)
     }
 
-    /// Updates glowing selectable pawn rings and destination landing preview markers.
     func updateMoveHighlights(legalMoves: [LegalMove], previewedMove: LegalMove? = nil) {
         highlightedPawnIds = Set(legalMoves.map(\.pawnId))
 
@@ -244,33 +230,26 @@ final class BoardSceneController {
             ring.isEnabled = highlightedPawnIds.contains(pawnId)
         }
 
-        // Clear old landing markers
         for marker in landingMarkers { marker.removeFromParent() }
         landingMarkers.removeAll()
 
-        let movesToMark: [LegalMove]
-        if let previewedMove {
-            movesToMark = [previewedMove]
-        } else {
-            movesToMark = legalMoves
-        }
-
+        let movesToMark = previewedMove.map { [$0] } ?? legalMoves
         var seenDestinations: Set<PawnLocation> = []
+
         for move in movesToMark where seenDestinations.insert(move.toLocation).inserted {
             let norm = BoardMath.normalizedPosition(for: move.seat, location: move.toLocation, slotIndex: 0)
             let worldPos = worldPosition(from: norm)
 
             let color: UIColor = move.isCapture
-                ? UIColor(red: 1.0, green: 0.30, blue: 0.25, alpha: 0.92)
-                : UIColor(red: 0.96, green: 0.80, blue: 0.32, alpha: 0.90)
+                ? UIColor(red: 1.0, green: 0.24, blue: 0.20, alpha: 0.90)
+                : RoyalTokens.uiColor(for: move.seat).withAlphaComponent(0.75)
             var mat = UnlitMaterial(color: color)
-            mat.blending = .transparent(opacity: .init(floatLiteral: 0.86))
+            mat.blending = .transparent(opacity: .init(floatLiteral: 0.78))
 
             let marker = ModelEntity(mesh: landingBeaconMesh, materials: [mat])
-            marker.position = SIMD3(worldPos.x, 0.004, worldPos.z)
+            marker.position = SIMD3(worldPos.x, 0.003, worldPos.z)
             marker.name = "landing_\(move.pawnId)"
-            // Allow tapping directly on a landing preview marker to commit that move as well!
-            let hitShape = ShapeResource.generateBox(width: 0.072, height: 0.025, depth: 0.072)
+            let hitShape = ShapeResource.generateBox(width: 0.068, height: 0.03, depth: 0.068)
             marker.components.set(CollisionComponent(shapes: [hitShape]))
             marker.components.set(InputTargetComponent(allowedInputTypes: .all))
             rootAnchor.addChild(marker)
@@ -307,7 +286,7 @@ final class BoardSceneController {
             seat: seat,
             waypoints: waypoints,
             stepDuration: max(0.012, stepDuration),
-            peakHeight: isCaptureZip ? 0.022 : 0.052,
+            peakHeight: isCaptureZip ? 0.025 : 0.060,
             isCaptureZip: isCaptureZip,
             onStep: onStep,
             onComplete: onComplete
@@ -321,12 +300,10 @@ final class BoardSceneController {
         shakeRemaining = duration
     }
 
-    /// Maps an exact `BoardMath.NormalizedPoint` into world `(x, 0, z)` on the 1.0 x 1.0 3D board plane.
     func worldPosition(from norm: NormalizedPoint) -> SIMD3<Float> {
         SIMD3<Float>(Float(norm.u - 0.5), 0.001, Float(norm.v - 0.5))
     }
 
-    /// Extracts pawn ID from a tapped RealityKit entity (either the pawn entity itself or a landing marker).
     func pawnId(forTappedEntity entity: Entity) -> Int? {
         var current: Entity? = entity
         while let node = current {
@@ -341,34 +318,30 @@ final class BoardSceneController {
         return nil
     }
 
-    // MARK: - Private Per-Frame Update
-
     private func handleFrameUpdate(deltaTime: Double) {
         guard !isPaused else { return }
         let dt = min(deltaTime, 0.05)
         idleClock += dt
 
-        // 1. Subtle pulse on selectable pawn rings & landing preview markers
-        let pulse = Float(1.0 + 0.14 * sin(idleClock * 6.0))
+        // 1. Rotate & pulse Ludo Star white segmented selection halos (IMG_1411.png)
+        let pulse = Float(1.02 + 0.11 * sin(idleClock * 6.2))
+        let haloSpin = simd_quatf(angle: Float(idleClock * 1.35), axis: SIMD3(0, 1, 0))
         for pawnId in highlightedPawnIds {
             if let ring = selectionRings[pawnId], ring.isEnabled {
                 ring.scale = SIMD3(pulse, 1.0, pulse)
+                ring.orientation = haloSpin
             }
         }
         for marker in landingMarkers {
-            let mPulse = Float(0.92 + 0.16 * sin(idleClock * 7.0))
+            let mPulse = Float(0.88 + 0.18 * sin(idleClock * 7.0))
             marker.scale = SIMD3(mPulse, 1.0, mPulse)
         }
 
-        // 2. Subtle floating crystal hover/rotation when Crystal Prism soldier theme is equipped
+        // 2. Subtle floating crystal hover when Crystal Prism theme is equipped
         if activeSoldierTheme == .crystalPrism {
             let spin = simd_quatf(angle: Float(idleClock * 1.15), axis: SIMD3(0, 1, 0))
-            let bob = Float(0.004 * sin(idleClock * 3.2))
             for (pawnId, entity) in pawnEntities where !activeHopAnimations.contains(where: { $0.pawnId == pawnId }) {
                 entity.orientation = spin
-                if let primary = entity.children.first {
-                    primary.position.y = bob
-                }
             }
         }
 
@@ -385,6 +358,7 @@ final class BoardSceneController {
                 if anim.elapsed >= totalDur {
                     if let entity = pawnEntities[anim.pawnId], let finalPos = anim.waypoints.last {
                         entity.position = finalPos
+                        entity.scale = SIMD3<Float>(repeating: 1.0)
                     }
                     completedCallbacks.append(anim.onComplete)
                 } else {
@@ -400,10 +374,14 @@ final class BoardSceneController {
                     let a = anim.waypoints[segIdx]
                     let b = anim.waypoints[segIdx + 1]
                     var pos = simd_mix(a, b, SIMD3<Float>(repeating: t))
-                    pos.y += 4.0 * anim.peakHeight * t * (1.0 - t)
+                    let hopArc = 4.0 * t * (1.0 - t)
+                    pos.y += anim.peakHeight * hopArc
 
                     if let entity = pawnEntities[anim.pawnId] {
                         entity.position = pos
+                        // Subtle 3D perspective pop scale during mid-hop apex so jumps feel springy & alive
+                        let hopScale: Float = anim.isCaptureZip ? 0.90 : (1.0 + 0.18 * hopArc)
+                        entity.scale = SIMD3<Float>(repeating: hopScale)
                     }
                     remaining.append(anim)
                 }
@@ -412,12 +390,11 @@ final class BoardSceneController {
             for cb in completedCallbacks { cb() }
         }
 
-        // 4. Blocked / Triple-6 subtle board shake
+        // 4. Blocked / Triple-6 board shake
         if shakeRemaining > 0 {
             shakeRemaining = max(0, shakeRemaining - dt)
             let decay = Float(shakeRemaining / 0.28)
-            let offsetX = sin(Float(idleClock * 58.0)) * shakeIntensity * decay
-            rootAnchor.position.x = offsetX
+            rootAnchor.position.x = sin(Float(idleClock * 58.0)) * shakeIntensity * decay
         } else if rootAnchor.position.x != 0 {
             rootAnchor.position.x = 0
         }
@@ -427,28 +404,22 @@ final class BoardSceneController {
         let blockades = RuleEngine.activeBlockades(in: state)
         let activeGlobals = Set(blockades.keys)
 
-        // Remove expired shields
         for (globalIdx, entity) in blockadeShields where !activeGlobals.contains(globalIdx) {
             entity.removeFromParent()
             blockadeShields.removeValue(forKey: globalIdx)
         }
 
-        // Add/update current Master Mode Twin Blockade shield halos
         for (globalIdx, ownerSeat) in blockades {
             let norm = BoardMath.outerTrackCoords[globalIdx].normalizedCenter
             let pos = worldPosition(from: norm)
 
             if let existing = blockadeShields[globalIdx] {
-                existing.position = SIMD3(pos.x, 0.0025, pos.z)
+                existing.position = SIMD3(pos.x, 0.0022, pos.z)
             } else {
-                var shieldMat = PhysicallyBasedMaterial()
-                shieldMat.baseColor = .init(tint: RoyalTokens.uiColor(for: ownerSeat))
-                shieldMat.metallic = .init(floatLiteral: 0.85)
-                shieldMat.roughness = .init(floatLiteral: 0.22)
-                shieldMat.emissiveColor = .init(color: RoyalTokens.uiColor(for: ownerSeat))
-                shieldMat.emissiveIntensity = 0.65
+                var shieldMat = UnlitMaterial(color: UIColor(red: 1.0, green: 0.84, blue: 0.22, alpha: 0.85))
+                shieldMat.blending = .transparent(opacity: .init(floatLiteral: 0.85))
                 let shield = ModelEntity(mesh: shieldMesh, materials: [shieldMat])
-                shield.position = SIMD3(pos.x, 0.0025, pos.z)
+                shield.position = SIMD3(pos.x, 0.0022, pos.z)
                 rootAnchor.addChild(shield)
                 blockadeShields[globalIdx] = shield
             }
