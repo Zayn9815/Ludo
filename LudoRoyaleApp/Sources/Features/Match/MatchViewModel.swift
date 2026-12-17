@@ -43,6 +43,7 @@ final class MatchViewModel {
     private(set) var statusBanner: String?
     private(set) var isAnimatingMove: Bool = false
     private(set) var isDiceRolling: Bool = false
+    private(set) var isStage1WindowOpen: Bool = false
     private(set) var riskGateStatus: RiskGateStatus = .disarmed
 
     let timerModel = TurnTimerModel()
@@ -65,7 +66,7 @@ final class MatchViewModel {
     private var remainingTimerDuration: Double = 0
 
     var isStage1Rolling: Bool {
-        diceAnimator.phase == .stage1Rolling
+        isStage1WindowOpen && diceAnimator.phase == .stage1Rolling
     }
 
     var canHumanRollNow: Bool {
@@ -157,6 +158,7 @@ final class MatchViewModel {
         legalMoves = []
         isAnimatingMove = false
         isDiceRolling = false
+        isStage1WindowOpen = false
         activeFastTapSession = nil
         diceAnimator.setRestingFace(6)
         boardController.rebuildPawns(for: fresh, soldierTheme: settings.cosmetics.soldier)
@@ -180,7 +182,7 @@ final class MatchViewModel {
     func handleDicePodTouchDown(atMs timestampMs: Double) {
         guard !isPaused else { return }
 
-        if diceAnimator.phase == .stage1Rolling {
+        if isStage1Rolling {
             // Silently record follow-up tap on Dice Pod (ignored automatically when inputSurface == .stealthEdgeZone)
             activeFastTapSession?.registerTouchDown(surface: .dicePod, atMs: timestampMs)
             return
@@ -193,7 +195,7 @@ final class MatchViewModel {
     /// Called immediately on raw touch-down inside the Invisible Stealth Bezel / Edge Zone during Stage 1.
     /// Strictly produces ZERO visual, audio, or haptic tells.
     func handleStealthEdgeTouchDown(atMs timestampMs: Double) {
-        guard !isPaused, diceAnimator.phase == .stage1Rolling else { return }
+        guard !isPaused, isStage1Rolling else { return }
         activeFastTapSession?.registerTouchDown(surface: .stealthEdgeZone, atMs: timestampMs)
     }
 
@@ -268,6 +270,7 @@ final class MatchViewModel {
         timerTask?.cancel()
         botTask?.cancel()
         isDiceRolling = true
+        isStage1WindowOpen = true
         activeRollUsedManualTap = false
         boardController.updateMoveHighlights(legalMoves: [])
 
@@ -293,6 +296,7 @@ final class MatchViewModel {
 
     /// Runs at exact `t == T_lock` when Stage 1 finishes and Stage 2 (`260 ms`) begins smoothly settling.
     private func resolveLockedDiceFace() -> Int {
+        isStage1WindowOpen = false
         let director = settings.directorConfig
         let resolution = activeFastTapSession?.resolveAtLock() ?? .normalRoll
         activeFastTapSession = nil
@@ -319,6 +323,7 @@ final class MatchViewModel {
     /// Runs at exact `t == T_total = T_lock + 260 ms` once the 3D die rests upright on the locked face.
     private func handleRollSettled(face: Int) {
         isDiceRolling = false
+        isStage1WindowOpen = false
         let transition = MatchReducer.applyRoll(face, to: matchState)
         matchState = transition.updatedState
         settings.saveMatchSnapshot(matchState)

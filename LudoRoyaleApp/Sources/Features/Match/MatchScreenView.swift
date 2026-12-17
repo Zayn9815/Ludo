@@ -84,6 +84,18 @@ struct MatchScreenView: View {
             }
             .padding(.top, RoyalTokens.Spacing.xs)
 
+            // Invisible Stealth Bezel / Edge Zone (custom hitTest passes through all touches outside active zone or outside Stage 1)
+            StealthTapOverlayView(
+                isActive: !is3DPaused
+                    && viewModel.isStage1WindowOpen
+                    && coordinator.settings.directorConfig.tapInputSurface == .stealthEdgeZone,
+                placement: coordinator.settings.directorConfig.stealthZonePlacement,
+                onStealthTouchDownMs: { nowMs in
+                    viewModel.handleStealthEdgeTouchDown(atMs: nowMs)
+                }
+            )
+            .ignoresSafeArea()
+
             if let winner = state.winner {
                 VictoryOverlayView(
                     winner: winner,
