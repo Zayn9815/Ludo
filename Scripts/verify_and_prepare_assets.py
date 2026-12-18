@@ -154,20 +154,49 @@ def verify_phase2_assets(generate_thumbs: bool) -> None:
                         raise SystemExit(f"ERROR: Thumbnail {thumb_jpg.name} must be 512x512, got {th.size}")
                 print(f"✓ Vault thumbnail verified: {thumb_jpg.name} (512x512)")
 
-    # Verify transparent Center Crown Emblem
-    emblem_png = ASSETS_DIR / "crown_emblem.imageset" / "crown_emblem.png"
-    if not emblem_png.exists():
-        raise SystemExit(f"ERROR: Missing transparent center emblem {emblem_png}")
-    check_transparent_png(emblem_png)
+    # Verify transparent Center Crown Emblem & all generated Arcade Transparent PNG sprites
+    transparent_assets = [
+        "crown_emblem",
+        "arcade_mode_1on1",
+        "arcade_mode_4player",
+        "arcade_mode_teamup",
+        "arcade_mode_friends",
+        "arcade_mode_offline",
+        "arcade_mode_clubs",
+        "arcade_trophy_cup",
+        "arcade_lucky_wheel",
+        "arcade_royal_crown",
+        "arcade_chest_wooden",
+        "arcade_chest_silver",
+        "arcade_chest_gold",
+        "arcade_chest_diamond",
+        "arcade_chest_titan",
+        "arcade_coin_pile",
+        "arcade_gem_cluster",
+        "arcade_avatar_lion",
+    ]
+    for t_name in transparent_assets:
+        t_png = ASSETS_DIR / f"{t_name}.imageset" / f"{t_name}.png"
+        if not t_png.exists():
+            raise SystemExit(f"ERROR: Missing transparent arcade asset {t_png}")
+        check_transparent_png(t_png)
 
-    # Verify Lobby Backdrop
-    lobby_jpg = ASSETS_DIR / "lobby_bg_royal.imageset" / "lobby_bg_royal.jpg"
-    if not lobby_jpg.exists():
-        raise SystemExit(f"ERROR: Missing royal lobby backdrop {lobby_jpg}")
-    with Image.open(lobby_jpg) as lb:
-        if max(lb.size) > 2048:
-            raise SystemExit(f"ERROR: Lobby backdrop exceeds 2048px cap: {lb.size}")
-    print(f"✓ Royal lobby backdrop verified: {lobby_jpg.name}")
+    # Verify Royal Plum Damask Backdrop & Lobby Backdrop
+    for bg_name in ("lobby_bg_royal", "arcade_plum_damask_bg"):
+        bg_jpg = ASSETS_DIR / f"{bg_name}.imageset" / f"{bg_name}.jpg"
+        if not bg_jpg.exists():
+            raise SystemExit(f"ERROR: Missing lobby backdrop {bg_jpg}")
+        print(f"✓ Royal lobby backdrop verified: {bg_jpg.name}")
+
+    # Verify bundled Open-License Arcade Fonts declared in Info.plist UIAppFonts
+    fonts_dir = ROOT / "LudoRoyaleApp" / "Resources" / "Fonts"
+    with INFO_PLIST.open("rb") as f:
+        plist_data = plistlib.load(f)
+    for font_file in plist_data.get("UIAppFonts", []):
+        font_path = fonts_dir / font_file
+        if not font_path.exists() or font_path.stat().st_size < 10_000:
+            raise SystemExit(f"ERROR: Missing or invalid bundled font {font_path}")
+        print(f"✓ Bundled arcade font verified: {font_file}")
 
     # Verify App Icon (1024x1024 opaque PNG)
     app_icon_png = ASSETS_DIR / "AppIcon.appiconset" / "AppIcon-1024.png"

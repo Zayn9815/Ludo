@@ -41,7 +41,7 @@ public enum MatchPersistence {
         }
         let data = try Data(contentsOf: url)
         guard let header = try? makeDecoder().decode(SchemaHeader.self, from: data),
-              header.schemaVersion == MatchState.currentSchemaVersion else {
+              (2...MatchState.currentSchemaVersion).contains(header.schemaVersion) else {
             deleteSavedMatch(at: url)
             return nil
         }

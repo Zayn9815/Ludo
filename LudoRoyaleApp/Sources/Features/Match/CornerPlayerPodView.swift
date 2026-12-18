@@ -29,19 +29,21 @@ private struct RadialPieWedgeShape: Shape {
     }
 }
 
-/// Authentic Ludo Star corner player unit with STRICT FIXED HEIGHT (`114 pt`) so adding/removing
-/// stacked `[6]`, `[6, 4]` chips shifts `BoardRealityView` by `0.0 px`!
-/// - Reports its exact `75x66 pt` Dice Pod slot rect via `CornerDiceSlotFramesKey` so the single persistent
-///   `DiceTrayRealityView` mounted at `MatchScreenView` root floats directly over the active player's pod slot.
-/// - Tappable queued dice chips (`>= 44x44 pt` hit expansion) with glowing gold border on `selectedRollIndex`
-///   and `380 ms` crimson horizontal shake + fade on `[6, 6, 6]` burn.
-/// - Displays 4 Crown finish pips (or 1 in Quick Mode), Capture-Gate locked/unlocked badge, and vector emote speech bubbles.
+/// Brand-new Ludo Star Revamp Corner Player Pod with strict fixed `114 pt` height (`0.0 px` board jump):
+/// - Vibrant `dice_layer_{seat}_9slice` speech-bubble dice chamber
+/// - Measured 60 fps choreography (`diceActive` 0.083s, `diceInactive` 0.167s, `playerTurnNudge` ±4 deg)
+/// - Ornate golden Avatar Frame with painted Lion King portrait + green countdown ring + Voice speaking halo
+/// - 3 Glossy Red Turn-Miss Hearts (non-kicking visual cue in v1)
+/// - 2v2 Dice Sharing crown pill & Duo Dash flame streak badge (`Lv 1..4`)
+/// - Animated Super Reactions (2.5s) & Quick-Chat speech bubbles.
 struct CornerPlayerPodView: View {
     static let fixedUnitHeight: CGFloat = 114
 
     let seatConfig: PlayerSeatConfig?
     let seat: Seat
     let avatarSymbolName: String?
+    let avatarPaintedAsset: String?
+    let profileFrame: ProfileFrameTheme
     let isTopRow: Bool
     let isLeftColumn: Bool
     let isActiveTurn: Bool
@@ -53,48 +55,67 @@ struct CornerPlayerPodView: View {
     let requiredPawnsCount: Int
     let enforcesCaptureGate: Bool
     let isCaptureGateUnlocked: Bool
-    let activeEmote: TabletopEmote?
+    let missedTurnsCount: Int
+    let isDiceSharingActive: Bool
+    let duoDashLevel: Int
+    let isSpeaking: Bool
+    let turnNudgeNonce: Int
+    let activeReaction: ActiveSeatReaction?
     let timerModel: TurnTimerModel
     let showRiskMicroDot: Bool
     let onSelectPendingRoll: (Int) -> Void
 
     @State private var burnShakePhase: CGFloat = 0
     @State private var burnOpacity: Double = 1.0
+    @State private var nudgeAngle: Double = 0
 
     var body: some View {
         if let seatConfig {
             VStack(alignment: isLeftColumn ? .leading : .trailing, spacing: 2) {
                 if !isTopRow {
                     reservedQueuedDiceStrip
-                    nameAndProgressRow(seatConfig.name)
+                    nameAndStatusRow(seatConfig.name)
                 }
 
-                HStack(spacing: 8) {
+                HStack(spacing: 7) {
                     if isLeftColumn {
-                        circularAvatar(for: seatConfig)
+                        ornateAvatarUnit(for: seatConfig)
                         dicePodSlotAnchor
                     } else {
                         dicePodSlotAnchor
-                        circularAvatar(for: seatConfig)
+                        ornateAvatarUnit(for: seatConfig)
                     }
                 }
                 .frame(height: DiceTrayRealityView.podHeight)
 
                 if isTopRow {
-                    nameAndProgressRow(seatConfig.name)
+                    nameAndStatusRow(seatConfig.name)
                     reservedQueuedDiceStrip
                 }
             }
             .frame(height: Self.fixedUnitHeight)
             .overlay(alignment: isTopRow ? .bottom : .top) {
-                if let activeEmote {
-                    emoteSpeechBubble(activeEmote)
-                        .offset(y: isTopRow ? 26 : -26)
-                        .transition(.scale(scale: 0.7).combined(with: .opacity))
-                        .zIndex(10)
+                if let activeReaction {
+                    reactionBubble(activeReaction)
+                        .offset(y: isTopRow ? 28 : -28)
+                        .transition(.scale(scale: 0.65).combined(with: .opacity))
+                        .zIndex(20)
                 }
             }
-            .animation(.spring(response: 0.24, dampingFraction: 0.74), value: activeEmote)
+            .animation(AnimationTimingSpec.backOutPop, value: activeReaction)
+            .onChange(of: turnNudgeNonce) { _, _ in
+                guard isActiveTurn else { return }
+                // Exact `playerTurnNudge` (0.333 s ±4 deg)
+                Task { @MainActor in
+                    withAnimation(.easeInOut(duration: 0.08)) { nudgeAngle = 4.5 }
+                    try? await Task.sleep(for: .milliseconds(80))
+                    withAnimation(.easeInOut(duration: 0.09)) { nudgeAngle = -4.5 }
+                    try? await Task.sleep(for: .milliseconds(90))
+                    withAnimation(.easeInOut(duration: 0.08)) { nudgeAngle = 2.5 }
+                    try? await Task.sleep(for: .milliseconds(80))
+                    withAnimation(.easeOut(duration: 0.083)) { nudgeAngle = 0 }
+                }
+            }
             .onChange(of: burnedTripleSixRolls) { _, newBurned in
                 guard !newBurned.isEmpty else {
                     burnShakePhase = 0
@@ -103,105 +124,165 @@ struct CornerPlayerPodView: View {
                 }
                 burnShakePhase = 0
                 burnOpacity = 1.0
-                withAnimation(.linear(duration: 0.34)) {
-                    burnShakePhase = 1.0
-                }
-                withAnimation(.easeIn(duration: 0.38)) {
-                    burnOpacity = 0.08
-                }
+                withAnimation(.linear(duration: 0.34)) { burnShakePhase = 1.0 }
+                withAnimation(.easeIn(duration: 0.38)) { burnOpacity = 0.08 }
             }
         } else {
-            // Empty corner in 2P / 3P games preserves exact 114 pt height for 0.0 px board stability
             Color.clear
-                .frame(width: 142, height: Self.fixedUnitHeight)
+                .frame(width: 146, height: Self.fixedUnitHeight)
                 .allowsHitTesting(false)
         }
     }
 
-    // MARK: - Circular Portrait Avatar + Green Pie-Slice Countdown Timer
+    // MARK: - Ornate Golden Avatar + Countdown Ring + 3 Turn-Miss Hearts
 
-    private func circularAvatar(for config: PlayerSeatConfig) -> some View {
-        let teamColor = RoyalTokens.color(for: seat)
-        let symbol = config.controller == .bot
-            ? "cpu.fill"
-            : (avatarSymbolName ?? "person.fill")
+    private func ornateAvatarUnit(for config: PlayerSeatConfig) -> some View {
+        let isTimerRunning = isActiveTurn && timerModel.isActive && timerModel.activeSeat == seat
+        let frameBorderColor: Color = {
+            switch profileFrame {
+            case .rubyCrown:       return ArcadePalette.rubyButton.top
+            case .sapphireDiamond: return ArcadePalette.skyButton.top
+            case .titanImperial:   return ArcadePalette.amethystButton.top
+            case .classicGold:     return ArcadePalette.goldBright
+            }
+        }()
 
-        return ZStack {
-            Circle()
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            Color(red: 0.99, green: 0.86, blue: 0.36),
-                            Color(red: 0.74, green: 0.50, blue: 0.10)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
+        return ZStack(alignment: .bottom) {
+            ZStack {
+                if isSpeaking {
+                    Circle()
+                        .strokeBorder(ArcadePalette.emeraldButton.top, lineWidth: 3)
+                        .frame(width: 60, height: 60)
+                        .opacity(0.85)
+                }
+
+                // Ornate gold & seat-colored medallion base
+                Circle()
+                    .fill(
+                        LinearGradient(
+                            colors: [ArcadePalette.seatColor(seat), ArcadePalette.seatDarkColor(seat)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
                     )
-                )
+                    .frame(width: 54, height: 54)
+                    .overlay {
+                        if isTimerRunning {
+                            RadialPieWedgeShape(progress: timerModel.progress)
+                                .fill(
+                                    timerModel.remainingSeconds <= 5
+                                        ? ArcadePalette.rubyButton.top
+                                        : ArcadePalette.emeraldButton.top
+                                )
+                                .frame(width: 54, height: 54)
+                                .clipShape(Circle())
+                        }
+                    }
+                    .overlay {
+                        Circle()
+                            .strokeBorder(
+                                isActiveTurn ? ArcadePalette.goldBright : frameBorderColor.opacity(0.72),
+                                lineWidth: isActiveTurn ? 2.6 : 1.8
+                            )
+                    }
 
-            Circle()
+                // Avatar Portrait (Painted Lion King or stylized crest)
+                ZStack {
+                    Circle()
+                        .fill(ArcadePalette.plumCard)
+                    if config.controller == .human, let painted = avatarPaintedAsset {
+                        Image(painted)
+                            .resizable()
+                            .scaledToFill()
+                            .clipShape(Circle())
+                    } else {
+                        Image(systemName: config.controller == .bot ? "cpu.fill" : (avatarSymbolName ?? "crown.fill"))
+                            .font(.system(size: 20, weight: .black))
+                            .foregroundStyle(ArcadePalette.goldLight)
+                    }
+                }
+                .frame(width: 44, height: 44)
+                .overlay(Circle().strokeBorder(.white.opacity(0.35), lineWidth: 1))
+
+                if showRiskMicroDot {
+                    Circle()
+                        .fill(ArcadePalette.goldBright)
+                        .frame(width: 5, height: 5)
+                        .offset(x: 20, y: -20)
+                }
+            }
+            .scaleEffect(isActiveTurn ? 1.04 : 0.94)
+            .animation(
+                isActiveTurn
+                    ? AnimationTimingSpec.backOut(duration: AnimationTimingSpec.diceActive)
+                    : .easeOut(duration: AnimationTimingSpec.diceInactive),
+                value: isActiveTurn
+            )
+
+            // 3 Glossy Red Turn-Miss Hearts docked neatly beneath avatar rim
+            HStack(spacing: 2) {
+                ForEach(0..<3, id: \.self) { idx in
+                    let alive = idx < max(0, 3 - missedTurnsCount)
+                    Image(systemName: alive ? "heart.fill" : "heart")
+                        .font(.system(size: 7.5, weight: .black))
+                        .foregroundStyle(alive ? ArcadePalette.rubyButton.top : Color.white.opacity(0.28))
+                        .shadow(color: .black.opacity(0.65), radius: 1, x: 0, y: 0.5)
+                }
+            }
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1.5)
+            .background(ArcadePalette.plumDeepest.opacity(0.88), in: Capsule())
+            .overlay(Capsule().strokeBorder(ArcadePalette.goldBright.opacity(0.45), lineWidth: 0.8))
+            .offset(y: 4)
+        }
+        .frame(width: 56, height: 60)
+    }
+
+    // MARK: - Speech-Bubble Dice Pod Anchor (`dice_layer_{seat}_9slice`)
+
+    private var dicePodSlotAnchor: some View {
+        let pointerLeft = isLeftColumn
+        return ZStack {
+            // Vibrant colored speech-bubble shell (`dice_layer_{seat}_9slice`)
+            LudoStarSpeechPodShape(pointerOnLeft: pointerLeft)
                 .fill(
                     LinearGradient(
-                        colors: [
-                            Color(red: 0.24, green: 0.16, blue: 0.30),
-                            Color(red: 0.14, green: 0.09, blue: 0.19)
-                        ],
+                        colors: isActiveTurn
+                            ? [ArcadePalette.seatColor(seat), ArcadePalette.seatDarkColor(seat)]
+                            : [ArcadePalette.plumElevated.opacity(0.82), ArcadePalette.plumDeepest.opacity(0.90)],
                         startPoint: .top,
                         endPoint: .bottom
                     )
                 )
-                .padding(4)
-
-            Image(systemName: symbol)
-                .font(.system(size: 22, weight: .bold))
-                .foregroundStyle(config.controller == .bot ? Color.white.opacity(0.92) : RoyalTokens.softGold)
-                .clipShape(Circle().inset(by: 4))
-
-            if isActiveTurn && timerModel.isActive && timerModel.activeSeat == seat {
-                RadialPieWedgeShape(progress: timerModel.progress)
-                    .fill(
-                        (timerModel.progress < 0.22 ? RoyalTokens.dangerCrimson : Color(red: 0.22, green: 0.94, blue: 0.28))
-                            .opacity(0.66)
-                    )
-                    .padding(4)
-            }
-
-            Circle()
-                .strokeBorder(teamColor, lineWidth: 3.5)
-                .padding(2.5)
-        }
-        .frame(width: 58, height: 58)
-        .shadow(color: .black.opacity(0.45), radius: 3, x: 0, y: 2)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(config.name), \(seat.defaultName)\(isActiveTurn ? ", active turn" : "")")
-    }
-
-    // MARK: - Persistent 75x66 Dice Pod Slot Anchor + Inactive Dimmed Last-Roll Pod
-
-    private var dicePodSlotAnchor: some View {
-        ZStack {
-            if isActiveTurn {
-                // The single persistent pre-warmed `DiceTrayRealityView` floats directly over this exact 75x66 rect!
-                Color.clear
-            } else if let lastFace = lastRolledFace {
-                ZStack {
-                    LudoStarSpeechPodShape(pointerOnLeft: isLeftColumn)
-                        .fill(RoyalTokens.color(for: seat).opacity(0.34))
-
-                    StaticBeveledDieFaceView(face: lastFace, dimmed: true)
-                        .padding(.top, 10)
-                        .padding(.bottom, 10)
-                        .padding(.leading, isLeftColumn ? (DiceTrayRealityView.pointerWidth + 10) : 10)
-                        .padding(.trailing, isLeftColumn ? 10 : (DiceTrayRealityView.pointerWidth + 10))
+                .overlay {
+                    LudoStarSpeechPodShape(pointerOnLeft: pointerLeft)
+                        .strokeBorder(
+                            isActiveTurn ? ArcadePalette.goldBright : Color.white.opacity(0.22),
+                            lineWidth: isActiveTurn ? 2.2 : 1.2
+                        )
                 }
-                .allowsHitTesting(false)
-            } else {
-                LudoStarSpeechPodShape(pointerOnLeft: isLeftColumn)
-                    .fill(Color.black.opacity(0.18))
-                    .allowsHitTesting(false)
+
+            // Inactive dimmed die preview (active seat floats the persistent 3D `DiceTrayRealityView` here)
+            if !isActiveTurn {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color.white.opacity(0.14))
+                    .frame(width: 44, height: 44)
+                    .overlay {
+                        if let face = lastRolledFace {
+                            Text("\(face)")
+                                .font(ArcadeFont.display(22))
+                                .foregroundStyle(.white.opacity(0.55))
+                        } else {
+                            Image(systemName: "crown.fill")
+                                .font(.system(size: 16, weight: .bold))
+                                .foregroundStyle(ArcadePalette.goldLight.opacity(0.38))
+                        }
+                    }
+                    .offset(x: pointerLeft ? 4 : -4)
             }
         }
         .frame(width: DiceTrayRealityView.podWidth, height: DiceTrayRealityView.podHeight)
+        .rotationEffect(.degrees(nudgeAngle))
         .background(
             GeometryReader { geo in
                 Color.clear.preference(
@@ -212,183 +293,137 @@ struct CornerPlayerPodView: View {
         )
     }
 
-    // MARK: - Fixed 20pt Player Name + 4 Crown Pips + Capture-Gate Status Badge
+    // MARK: - Nameplate, Crown Pips, Dice Sharing & Duo Dash Badges
 
-    private func nameAndProgressRow(_ name: String) -> some View {
-        HStack(spacing: 5) {
+    private func nameAndStatusRow(_ name: String) -> some View {
+        HStack(spacing: 4) {
+            if !isLeftColumn {
+                statusBadges
+            }
+
             Text(name)
-                .font(.system(size: 12, weight: .bold, design: .rounded))
-                .foregroundStyle(.white)
+                .font(ArcadeFont.extraBold(11))
+                .foregroundStyle(isActiveTurn ? ArcadePalette.goldLight : .white.opacity(0.82))
                 .lineLimit(1)
+                .shadow(color: .black.opacity(0.65), radius: 1, x: 0, y: 1)
 
-            // Crown finish pips (4 in Classic/Arrow/Master, 1 in Quick)
+            // Crown finish pips
             HStack(spacing: 2) {
-                ForEach(0..<max(1, requiredPawnsCount), id: \.self) { idx in
-                    Circle()
-                        .fill(idx < finishedPawnsCount ? RoyalTokens.burnishedGold : Color.white.opacity(0.22))
-                        .frame(width: 5.5, height: 5.5)
+                ForEach(0..<requiredPawnsCount, id: \.self) { idx in
+                    Image(systemName: "crown.fill")
+                        .font(.system(size: 8, weight: .black))
+                        .foregroundStyle(idx < finishedPawnsCount ? ArcadePalette.goldBright : Color.white.opacity(0.22))
                 }
             }
 
-            // Capture-Gate unlock crossed-swords / lock indicator (Quick & Master)
-            if enforcesCaptureGate {
-                Image(systemName: isCaptureGateUnlocked ? "shield.checkered" : "lock.fill")
-                    .font(.system(size: 9, weight: .heavy))
-                    .foregroundStyle(isCaptureGateUnlocked ? RoyalTokens.successEmerald : RoyalTokens.warningAmber)
-                    .accessibilityLabel(isCaptureGateUnlocked ? "Home Gate Unlocked" : "Home Gate Locked")
-            }
-
-            if showRiskMicroDot {
-                Circle()
-                    .fill(Color.white.opacity(0.28))
-                    .frame(width: 4, height: 4)
-                    .accessibilityHidden(true)
+            if isLeftColumn {
+                statusBadges
             }
         }
-        .padding(.horizontal, 7)
-        .frame(height: 20)
-        .background(Color.black.opacity(0.32), in: Capsule())
+        .frame(height: 16)
     }
 
-    // MARK: - Permanently Reserved 24pt Queued Dice Strip (`0.0 px` Vertical Board Shift!)
+    @ViewBuilder
+    private var statusBadges: some View {
+        if isDiceSharingActive && isActiveTurn {
+            Text("SHARE")
+                .font(ArcadeFont.extraBold(8))
+                .foregroundStyle(Color.black)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 1)
+                .background(ArcadePalette.goldBright, in: Capsule())
+        }
+        if duoDashLevel > 0 {
+            HStack(spacing: 1) {
+                Image(systemName: "flame.fill")
+                    .font(.system(size: 8))
+                Text("x\(duoDashLevel)")
+                    .font(ArcadeFont.extraBold(8))
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 1)
+            .background(ArcadePalette.rubyButton.top, in: Capsule())
+        }
+        if enforcesCaptureGate {
+            Image(systemName: isCaptureGateUnlocked ? "lock.open.fill" : "lock.fill")
+                .font(.system(size: 9, weight: .black))
+                .foregroundStyle(isCaptureGateUnlocked ? ArcadePalette.emeraldButton.top : ArcadePalette.goldRich)
+        }
+    }
+
+    // MARK: - Fixed-Height Queued Roll Strip (`[6]`, `[6, 4]` — zero board jump!)
 
     private var reservedQueuedDiceStrip: some View {
-        ZStack(alignment: isLeftColumn ? .leading : .trailing) {
-            if !burnedTripleSixRolls.isEmpty {
-                // 380 ms crimson horizontal shake + fade on [6, 6, 6] burn
-                HStack(spacing: 5) {
-                    ForEach(Array(burnedTripleSixRolls.enumerated()), id: \.offset) { _, face in
-                        StaticBeveledDieFaceView(face: face, crimsonBurned: true)
-                            .frame(width: 22, height: 22)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                    .strokeBorder(RoyalTokens.dangerCrimson, lineWidth: 1.5)
+        let displayRolls = burnedTripleSixRolls.isEmpty ? pendingRolls : burnedTripleSixRolls
+        let isBurning = !burnedTripleSixRolls.isEmpty
+        let shakeOffset: CGFloat = isBurning ? sin(burnShakePhase * .pi * 6.0) * 6.0 : 0
+
+        return HStack(spacing: 5) {
+            if isActiveTurn && !displayRolls.isEmpty {
+                ForEach(Array(displayRolls.enumerated()), id: \.offset) { idx, face in
+                    let isSelected = !isBurning && idx == selectedRollIndex
+                    Button {
+                        onSelectPendingRoll(idx)
+                    } label: {
+                        Text("\(face)")
+                            .font(ArcadeFont.display(14))
+                            .foregroundStyle(isBurning ? .white : (isSelected ? Color.black : .white))
+                            .frame(width: 24, height: 22)
+                            .background(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(
+                                        isBurning
+                                            ? ArcadePalette.rubyButton.top
+                                            : (isSelected ? ArcadePalette.goldBright : ArcadePalette.plumElevated)
+                                    )
                             )
-                    }
-                }
-                .offset(x: sin(burnShakePhase * .pi * 6.0) * 7.0)
-                .opacity(burnOpacity)
-                .allowsHitTesting(false)
-            } else if isActiveTurn && !pendingRolls.isEmpty {
-                HStack(spacing: 2) {
-                    ForEach(Array(pendingRolls.enumerated()), id: \.offset) { idx, face in
-                        let isSelected = (idx == selectedRollIndex)
-                        Button {
-                            onSelectPendingRoll(idx)
-                        } label: {
-                            ZStack {
-                                StaticBeveledDieFaceView(face: face, dimmed: false)
-                                    .frame(width: 22, height: 22)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                            .strokeBorder(
-                                                isSelected ? RoyalTokens.burnishedGold : Color.clear,
-                                                lineWidth: 2.2
-                                            )
-                                    )
-                                    .shadow(
-                                        color: isSelected ? RoyalTokens.burnishedGold.opacity(0.75) : .black.opacity(0.35),
-                                        radius: isSelected ? 4 : 1,
-                                        x: 0,
-                                        y: 1
-                                    )
-                                    .scaleEffect(isSelected ? 1.08 : 0.96)
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .strokeBorder(isSelected ? .white : ArcadePalette.goldBright.opacity(0.65), lineWidth: 1.5)
                             }
-                            // >= 44pt vertical hit expansion while keeping compact 24pt visual strip height!
-                            .frame(width: 32, height: 44)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Queued die \(face)\(isSelected ? ", selected" : "")")
                     }
+                    .buttonStyle(ArcadePressStyle())
+                    .disabled(isBurning)
                 }
-                .frame(height: 24)
-            } else {
-                Color.clear
             }
         }
+        .offset(x: shakeOffset)
+        .opacity(isBurning ? burnOpacity : 1.0)
         .frame(height: 24)
     }
 
-    private func emoteSpeechBubble(_ emote: TabletopEmote) -> some View {
+    // MARK: - Quick-Chat & Animated 2.5s Super Reaction Speech Bubble
+
+    private func reactionBubble(_ reaction: ActiveSeatReaction) -> some View {
         HStack(spacing: 5) {
-            Image(systemName: emote.systemSymbolName)
-                .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(RoyalTokens.burnishedGold)
-            Text(emote.shortText)
-                .font(.system(size: 11, weight: .heavy, design: .rounded))
+            if let superRx = reaction.superReaction {
+                Text(superRx.glyph)
+                    .font(.system(size: 24))
+                    .shadow(color: .black.opacity(0.35), radius: 2, x: 0, y: 1)
+            } else if let symbol = reaction.symbolName {
+                Image(systemName: symbol)
+                    .font(.system(size: 13, weight: .black))
+                    .foregroundStyle(ArcadePalette.goldBright)
+            }
+            Text(reaction.text)
+                .font(ArcadeFont.extraBold(11))
                 .foregroundStyle(.white)
+                .lineLimit(1)
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 5)
+        .padding(.vertical, 6)
         .background(
             Capsule()
-                .fill(Color(red: 0.16, green: 0.10, blue: 0.22).opacity(0.96))
-        )
-        .overlay(
-            Capsule()
-                .strokeBorder(RoyalTokens.burnishedGold, lineWidth: 1.5)
-        )
-        .shadow(color: .black.opacity(0.45), radius: 3, x: 0, y: 2)
-        .allowsHitTesting(false)
-    }
-}
-
-/// Iconic Ludo Star animated glossy green-and-gold arrow pointing straight at the active human player's Dice Pod!
-struct LudoStarRollPromptArrow: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let pointsUp: Bool
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { timeline in
-            let t = timeline.date.timeIntervalSinceReferenceDate
-            let dy = reduceMotion ? 0 : CGFloat(sin(t * 6.5)) * 5.0
-
-            Canvas { context, size in
-                let w = size.width
-                let h = size.height
-                var arrow = Path()
-                if pointsUp {
-                    arrow.move(to: CGPoint(x: w * 0.5, y: 2))
-                    arrow.addLine(to: CGPoint(x: w - 2, y: h * 0.42))
-                    arrow.addLine(to: CGPoint(x: w * 0.72, y: h * 0.42))
-                    arrow.addLine(to: CGPoint(x: w * 0.72, y: h - 2))
-                    arrow.addLine(to: CGPoint(x: w * 0.28, y: h - 2))
-                    arrow.addLine(to: CGPoint(x: w * 0.28, y: h * 0.42))
-                    arrow.addLine(to: CGPoint(x: 2, y: h * 0.42))
-                } else {
-                    arrow.move(to: CGPoint(x: w * 0.28, y: 2))
-                    arrow.addLine(to: CGPoint(x: w * 0.72, y: 2))
-                    arrow.addLine(to: CGPoint(x: w * 0.72, y: h * 0.58))
-                    arrow.addLine(to: CGPoint(x: w - 2, y: h * 0.58))
-                    arrow.addLine(to: CGPoint(x: w * 0.5, y: h - 2))
-                    arrow.addLine(to: CGPoint(x: 2, y: h * 0.58))
-                    arrow.addLine(to: CGPoint(x: w * 0.28, y: h * 0.58))
-                }
-                arrow.closeSubpath()
-
-                context.fill(
-                    arrow,
-                    with: .linearGradient(
-                        Gradient(colors: [
-                            Color(red: 0.78, green: 1.0, blue: 0.36),
-                            Color(red: 0.20, green: 0.82, blue: 0.24)
-                        ]),
-                        startPoint: CGPoint(x: w * 0.5, y: 0),
-                        endPoint: CGPoint(x: w * 0.5, y: h)
+                .fill(
+                    LinearGradient(
+                        colors: [ArcadePalette.plumMagenta, ArcadePalette.plumCard],
+                        startPoint: .top,
+                        endPoint: .bottom
                     )
                 )
-                context.stroke(
-                    arrow,
-                    with: .color(Color(red: 0.76, green: 0.52, blue: 0.12)),
-                    lineWidth: 2.0
-                )
-            }
-            .frame(width: 30, height: 42)
-            .shadow(color: .black.opacity(0.45), radius: 3, x: 0, y: 2)
-            .offset(y: dy)
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+        )
+        .overlay(Capsule().strokeBorder(ArcadePalette.goldBright, lineWidth: 1.8))
+        .shadow(color: .black.opacity(0.55), radius: 6, x: 0, y: 3)
     }
 }

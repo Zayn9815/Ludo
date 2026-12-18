@@ -5,12 +5,15 @@ public struct PawnState: Codable, Sendable, Hashable, Identifiable {
     public let seat: Seat
     public let slotIndex: Int
     public var location: PawnLocation
+    /// When non-nil in Master Authentic Joint Token mode, links this pawn to its paired same-seat partner pawn.
+    public var jointPartnerId: Int?
 
-    public init(seat: Seat, slotIndex: Int, location: PawnLocation = .base) {
+    public init(seat: Seat, slotIndex: Int, location: PawnLocation = .base, jointPartnerId: Int? = nil) {
         self.id = seat.rawValue * 4 + slotIndex
         self.seat = seat
         self.slotIndex = slotIndex
         self.location = location
+        self.jointPartnerId = jointPartnerId
     }
 
     public var globalTrackIndex: Int? {
@@ -20,12 +23,66 @@ public struct PawnState: Codable, Sendable, Hashable, Identifiable {
     public var canonicalStep: Int {
         location.canonicalStep
     }
+
+    public var isJointToken: Bool {
+        jointPartnerId != nil
+    }
 }
 
 public enum TurnPhase: String, Codable, Sendable, Equatable {
     case awaitingRoll
     case awaitingMove
     case matchFinished
+}
+
+public enum UndoRollKind: String, Codable, Sendable, CaseIterable, Identifiable {
+    case normal     // Re-roll 1...6
+    case highDice   // Special Undo: guaranteed 4...6
+    case lowDice    // Special Undo: guaranteed 1...3
+
+    public var id: String { rawValue }
+
+    public var rollRange: ClosedRange<Int> {
+        switch self {
+        case .normal:   return 1...6
+        case .highDice: return 4...6
+        case .lowDice:  return 1...3
+        }
+    }
+
+    public var title: String {
+        switch self {
+        case .normal:   return "UNDO"
+        case .highDice: return "HIGH 4-6"
+        case .lowDice:  return "LOW 1-3"
+        }
+    }
+}
+
+/// Snapshot of pre-roll dice queue state enabling deterministic post-roll Undo & Special Undo.
+public struct UndoRollSnapshot: Codable, Sendable, Equatable {
+    public let seat: Seat
+    public let previousPendingRolls: [Int]
+    public let previousSelectedRollIndex: Int
+    public let previousConsecutiveSixes: Int
+    public let previousEarnedBonusRolls: Int
+    public let rolledFace: Int
+
+    public init(
+        seat: Seat,
+        previousPendingRolls: [Int],
+        previousSelectedRollIndex: Int,
+        previousConsecutiveSixes: Int,
+        previousEarnedBonusRolls: Int,
+        rolledFace: Int
+    ) {
+        self.seat = seat
+        self.previousPendingRolls = previousPendingRolls
+        self.previousSelectedRollIndex = previousSelectedRollIndex
+        self.previousConsecutiveSixes = previousConsecutiveSixes
+        self.previousEarnedBonusRolls = previousEarnedBonusRolls
+        self.rolledFace = rolledFace
+    }
 }
 
 /// Hidden per-seat psychological telemetry persisted inside MatchState for seamless autosave/resume.
@@ -78,7 +135,7 @@ public enum MatchWinner: Codable, Sendable, Equatable {
     case team(Int) // 0 = Red + Yellow, 1 = Green + Blue
 }
 
-/// Complete serializable match snapshot saved after every roll and every move (v2 stacked-roll schema).
+/// Complete serializable match snapshot saved after every roll and every move (v3 schema).
 public struct MatchState: Codable, Sendable, Equatable {
     public var matchId: UUID
     public var schemaVersion: Int
@@ -87,11 +144,8 @@ public struct MatchState: Codable, Sendable, Equatable {
     public var pawns: [PawnState]
     public var activeSeat: Seat
     public var turnPhase: TurnPhase
-    /// Authentic Ludo Star multi-roll dice tray (`[6]`, `[6, 4]`, `[6, 6, 3]`).
     public var pendingRolls: [Int]
-    /// Currently highlighted die chip index inside `pendingRolls`.
     public var selectedRollIndex: Int
-    /// Bonus rolls banked from capturing an enemy or reaching Home Crown (`56`), consumed once `pendingRolls` empties.
     public var earnedBonusRolls: Int
     public var consecutiveSixesCount: Int
     public var capturesBySeat: [Seat: Int]
@@ -100,15 +154,27 @@ public struct MatchState: Codable, Sendable, Equatable {
     public var turnNumber: Int
     public var suspicionBySeat: [Seat: SeatSuspicionState]
 
-    public static let currentSchemaVersion = 2
+    // Phase 1+ Upgrades (v3 schema)
+    public var missedTurnsBySeat: [Seat: Int]
+    public var autoPlaySeats: Set<Seat>
+    public var duoDashStreakByTeam: [Int: Int]
+    public var undoUsedThisMatchBySeat: [Seat: Int]
+    public var undoMeterProgressBySeat: [Seat: Int]
+    public var lastRollUndoSnapshot: UndoRollSnapshot?
+    public var remainingMatchClockSeconds: Double?
 
-    /// Currently selected roll value from `pendingRolls` (or `nil` when `pendingRolls` is empty).
+    public static let currentSchemaVersion = 3
+
     public var selectedRoll: Int? {
         guard !pendingRolls.isEmpty else { return nil }
         if pendingRolls.indices.contains(selectedRollIndex) {
             return pendingRolls[selectedRollIndex]
         }
         return pendingRolls.first
+    }
+
+    public var isDiceSharingActive: Bool {
+        config.playMode == .teamUp2v2 && controlledSeatForCurrentTurn() != activeSeat
     }
 
     public init(
@@ -127,7 +193,14 @@ public struct MatchState: Codable, Sendable, Equatable {
         finishedSeatsOrder: [Seat] = [],
         winner: MatchWinner? = nil,
         turnNumber: Int = 1,
-        suspicionBySeat: [Seat: SeatSuspicionState]? = nil
+        suspicionBySeat: [Seat: SeatSuspicionState]? = nil,
+        missedTurnsBySeat: [Seat: Int]? = nil,
+        autoPlaySeats: Set<Seat> = [],
+        duoDashStreakByTeam: [Int: Int] = [0: 0, 1: 0],
+        undoUsedThisMatchBySeat: [Seat: Int]? = nil,
+        undoMeterProgressBySeat: [Seat: Int]? = nil,
+        lastRollUndoSnapshot: UndoRollSnapshot? = nil,
+        remainingMatchClockSeconds: Double? = nil
     ) {
         self.matchId = matchId
         self.schemaVersion = schemaVersion
@@ -136,10 +209,9 @@ public struct MatchState: Codable, Sendable, Equatable {
         if let pawns {
             self.pawns = pawns
         } else {
-            // Authentic Ludo Star Quick Mode starts each active seat with 1 token already on their colored Start square (offset 0) and 3 in Base.
             self.pawns = config.activeSeats.flatMap { seat in
                 (0..<4).map { slot in
-                    let initialLocation: PawnLocation = (config.variant == .quick && slot == 0)
+                    let initialLocation: PawnLocation = (config.variant.startsWithOneTokenOut && slot == 0)
                         ? .outerTrack(offsetFromStart: 0)
                         : .base
                     return PawnState(seat: seat, slotIndex: slot, location: initialLocation)
@@ -157,6 +229,58 @@ public struct MatchState: Codable, Sendable, Equatable {
         self.winner = winner
         self.turnNumber = turnNumber
         self.suspicionBySeat = suspicionBySeat ?? Dictionary(uniqueKeysWithValues: config.activeSeats.map { ($0, SeatSuspicionState()) })
+        self.missedTurnsBySeat = missedTurnsBySeat ?? Dictionary(uniqueKeysWithValues: config.activeSeats.map { ($0, 0) })
+        self.autoPlaySeats = autoPlaySeats
+        self.duoDashStreakByTeam = duoDashStreakByTeam
+        self.undoUsedThisMatchBySeat = undoUsedThisMatchBySeat ?? Dictionary(uniqueKeysWithValues: config.activeSeats.map { ($0, 0) })
+        self.undoMeterProgressBySeat = undoMeterProgressBySeat ?? Dictionary(uniqueKeysWithValues: config.activeSeats.map { ($0, 0) })
+        self.lastRollUndoSnapshot = lastRollUndoSnapshot
+        if let explicitClock = remainingMatchClockSeconds {
+            self.remainingMatchClockSeconds = explicitClock
+        } else if let timed = config.timedDurationSeconds {
+            self.remainingMatchClockSeconds = Double(timed)
+        } else {
+            self.remainingMatchClockSeconds = nil
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case matchId, schemaVersion, updatedAt, config, pawns, activeSeat, turnPhase
+        case pendingRolls, selectedRollIndex, earnedBonusRolls, consecutiveSixesCount
+        case capturesBySeat, finishedSeatsOrder, winner, turnNumber, suspicionBySeat
+        case missedTurnsBySeat, autoPlaySeats, duoDashStreakByTeam
+        case undoUsedThisMatchBySeat, undoMeterProgressBySeat, lastRollUndoSnapshot, remainingMatchClockSeconds
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let config = try c.decode(MatchConfig.self, forKey: .config)
+        self.matchId = try c.decode(UUID.self, forKey: .matchId)
+        self.schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? Self.currentSchemaVersion
+        self.updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
+        self.config = config
+        self.pawns = try c.decode([PawnState].self, forKey: .pawns)
+        self.activeSeat = try c.decode(Seat.self, forKey: .activeSeat)
+        self.turnPhase = try c.decode(TurnPhase.self, forKey: .turnPhase)
+        self.pendingRolls = try c.decode([Int].self, forKey: .pendingRolls)
+        self.selectedRollIndex = try c.decode(Int.self, forKey: .selectedRollIndex)
+        self.earnedBonusRolls = try c.decode(Int.self, forKey: .earnedBonusRolls)
+        self.consecutiveSixesCount = try c.decode(Int.self, forKey: .consecutiveSixesCount)
+        self.capturesBySeat = try c.decode([Seat: Int].self, forKey: .capturesBySeat)
+        self.finishedSeatsOrder = try c.decode([Seat].self, forKey: .finishedSeatsOrder)
+        self.winner = try c.decodeIfPresent(MatchWinner.self, forKey: .winner)
+        self.turnNumber = try c.decode(Int.self, forKey: .turnNumber)
+        self.suspicionBySeat = try c.decode([Seat: SeatSuspicionState].self, forKey: .suspicionBySeat)
+        self.missedTurnsBySeat = try c.decodeIfPresent([Seat: Int].self, forKey: .missedTurnsBySeat)
+            ?? Dictionary(uniqueKeysWithValues: config.activeSeats.map { ($0, 0) })
+        self.autoPlaySeats = try c.decodeIfPresent(Set<Seat>.self, forKey: .autoPlaySeats) ?? []
+        self.duoDashStreakByTeam = try c.decodeIfPresent([Int: Int].self, forKey: .duoDashStreakByTeam) ?? [0: 0, 1: 0]
+        self.undoUsedThisMatchBySeat = try c.decodeIfPresent([Seat: Int].self, forKey: .undoUsedThisMatchBySeat)
+            ?? Dictionary(uniqueKeysWithValues: config.activeSeats.map { ($0, 0) })
+        self.undoMeterProgressBySeat = try c.decodeIfPresent([Seat: Int].self, forKey: .undoMeterProgressBySeat)
+            ?? Dictionary(uniqueKeysWithValues: config.activeSeats.map { ($0, 0) })
+        self.lastRollUndoSnapshot = try c.decodeIfPresent(UndoRollSnapshot.self, forKey: .lastRollUndoSnapshot)
+        self.remainingMatchClockSeconds = try c.decodeIfPresent(Double.self, forKey: .remainingMatchClockSeconds)
     }
 
     public func pawns(for seat: Seat) -> [PawnState] {
@@ -175,7 +299,6 @@ public struct MatchState: Codable, Sendable, Equatable {
         finishedCount(for: seat) >= config.variant.pawnsRequiredToWin
     }
 
-    /// True if `seatA` and `seatB` are allies (same seat, or diagonal teammates in 2v2 Team Up).
     public func areAllies(_ seatA: Seat, _ seatB: Seat) -> Bool {
         if seatA == seatB { return true }
         if config.playMode == .teamUp2v2 {
@@ -184,7 +307,6 @@ public struct MatchState: Codable, Sendable, Equatable {
         return false
     }
 
-    /// Captures credited toward Capture-Gate eligibility (team-shared in 2v2).
     public func captureCountForGate(seat: Seat) -> Int {
         if config.playMode == .teamUp2v2 {
             return (capturesBySeat[seat] ?? 0) + (capturesBySeat[seat.teammate] ?? 0)
@@ -192,7 +314,6 @@ public struct MatchState: Codable, Sendable, Equatable {
         return capturesBySeat[seat] ?? 0
     }
 
-    /// True if `seat` is currently permitted to turn from outer square `50` into Home Stretch `51...55`.
     public func canEnterHomeStretch(for seat: Seat) -> Bool {
         if config.enforcesCaptureGate {
             return captureCountForGate(seat: seat) >= 1
@@ -200,9 +321,6 @@ public struct MatchState: Codable, Sendable, Equatable {
         return true
     }
 
-    /// Seat whose pawns are actually moved on `activeSeat`'s roll.
-    /// In 2v2 Team Up, once `activeSeat` finishes their required pawns (`1` in Quick, `4` in Classic/Arrow/Master),
-    /// their rolls control their diagonal partner's remaining pawns.
     public func controlledSeatForCurrentTurn() -> Seat {
         if config.playMode == .teamUp2v2 && isSeatCompleted(activeSeat) {
             let partner = activeSeat.teammate
@@ -213,7 +331,6 @@ public struct MatchState: Codable, Sendable, Equatable {
         return activeSeat
     }
 
-    /// Next active seat in clockwise order, skipping seats that have already finished (except in 2v2 partner rollover).
     public func nextTurnSeat(after seat: Seat) -> Seat {
         let active = config.activeSeats
         guard let currentIndex = active.firstIndex(of: seat), active.count > 1 else {
@@ -222,7 +339,6 @@ public struct MatchState: Codable, Sendable, Equatable {
         for step in 1...active.count {
             let candidate = active[(currentIndex + step) % active.count]
             if config.playMode == .teamUp2v2 {
-                // In 2v2, even a finished player still takes turns rolling for their partner until the team wins.
                 return candidate
             } else if !isSeatCompleted(candidate) {
                 return candidate
@@ -231,7 +347,7 @@ public struct MatchState: Codable, Sendable, Equatable {
         return seat
     }
 
-    /// Ordered podium ranking (1st, 2nd, 3rd, 4th) combining `finishedSeatsOrder` with remaining seats sorted by board progress.
+    /// Ordered podium ranking combining finished seats, captures, and board progress (matches Timed Tournament tiebreaker).
     public var podiumRanking: [Seat] {
         var ordered = finishedSeatsOrder
         let remaining = config.activeSeats.filter { !ordered.contains($0) }.sorted { a, b in

@@ -7,3 +7,4 @@ Payload/
 *.ipa
 LudoRoyale.xcodeproj/
 xcuserdata/
+Backend/node_modules/

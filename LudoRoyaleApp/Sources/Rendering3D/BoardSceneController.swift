@@ -29,9 +29,12 @@ final class BoardSceneController {
     private var landingDestinationsByPawn: [(pawnId: Int, norm: NormalizedPoint)] = []
     private var blockadeShields: [Int: Entity] = [:]
     private var stackBadges: [String: ModelEntity] = [:]
+    private var tokenArrows: [ModelEntity] = []
+    private var pathBeads: [ModelEntity] = []
 
     private var activeRenderSignature: BoardRenderSignature?
     private var activeSoldierTheme: SoldierTheme?
+    private var activeCosmetics: EquippedCosmetics = EquippedCosmetics()
     private var isBuilt = false
 
     private var updateSubscription: EventSubscription?
@@ -93,6 +96,7 @@ final class BoardSceneController {
     }
 
     func buildSceneIfNeeded(cosmetics: EquippedCosmetics, state: MatchState) {
+        activeCosmetics = cosmetics
         guard !isBuilt else {
             syncBoardSurface(theme: cosmetics.board, state: state)
             applySoldierTheme(cosmetics.soldier, state: state)
@@ -318,16 +322,35 @@ final class BoardSceneController {
         primaryHighlightedPawnIds = buckets.primarySelectedPawnIds
         secondaryHighlightedPawnIds = buckets.secondaryQueuedPawnIds
         let movableUnion = allMovablePawnIds
+        let controlledSeat = state.controlledSeatForCurrentTurn()
 
         let pMat = primaryHaloMaterial ?? UnlitMaterial(color: .white)
         let sMat = secondaryHaloMaterial ?? pMat
 
+        for arrow in tokenArrows { arrow.removeFromParent() }
+        tokenArrows.removeAll()
+        for bead in pathBeads { bead.removeFromParent() }
+        pathBeads.removeAll()
+
+        let arrowMesh = MeshResource.generateCone(height: 0.024, radius: 0.012)
+        let arrowMat = UnlitMaterial(color: UIColor(red: 1.0, green: 0.88, blue: 0.22, alpha: 1.0))
+
         for (pawnId, entity) in pawnEntities {
             let isMovable = movableUnion.contains(pawnId)
+            let isPrimary = primaryHighlightedPawnIds.contains(pawnId)
             SoldierMeshFactory.setCollisionEnabled(isMovable, on: entity)
 
+            // `token_disable` visual contrast: gently dim non-movable friendly tokens, pop movable ones
+            let baseScale = pawnBaseScales[pawnId] ?? 1.0
+            if let pawn = state.pawn(id: pawnId), pawn.seat == controlledSeat, !movableUnion.isEmpty {
+                let factor: Float = isPrimary ? 1.07 : (isMovable ? 1.02 : 0.87)
+                entity.scale = SIMD3<Float>(repeating: baseScale * factor)
+            } else {
+                entity.scale = SIMD3<Float>(repeating: baseScale)
+            }
+
             if let ring = selectionRings[pawnId] {
-                if primaryHighlightedPawnIds.contains(pawnId) {
+                if isPrimary {
                     ring.model?.materials = [pMat]
                     ring.isEnabled = true
                 } else if secondaryHighlightedPawnIds.contains(pawnId) {
@@ -337,6 +360,16 @@ final class BoardSceneController {
                     ring.isEnabled = false
                 }
             }
+
+            // Bouncing 3D pointer arrow (`tokenArrowFx`) hovering cleanly above primary movable pawns
+            if isPrimary {
+                let arrow = ModelEntity(mesh: arrowMesh, materials: [arrowMat])
+                arrow.orientation = simd_quatf(angle: .pi, axis: SIMD3<Float>(1, 0, 0))
+                arrow.position = SIMD3(entity.position.x, 0.092, entity.position.z)
+                arrow.name = "token_arrow_\(pawnId)"
+                rootAnchor.addChild(arrow)
+                tokenArrows.append(arrow)
+            }
         }
 
         for marker in landingMarkers { marker.removeFromParent() }
@@ -345,20 +378,37 @@ final class BoardSceneController {
 
         let movesToMark = previewedMove.map { [$0] } ?? buckets.selectedMoves
         var seenDestinations: Set<PawnLocation> = []
+        var seenPathTiles: Set<PawnLocation> = []
         var pawnIdsByDestination: [PawnLocation: Set<Int>] = [:]
         for move in movesToMark {
             pawnIdsByDestination[move.toLocation, default: []].insert(move.pawnId)
         }
 
-        for move in movesToMark where seenDestinations.insert(move.toLocation).inserted {
+        let beadMesh = MeshResource.generateCylinder(height: 0.0022, radius: 0.011)
+        for move in movesToMark {
+            // `BoardPathHighlighter`: glowing step-by-step beads leading up to the final landing beacon
+            if move.path.count > 1 {
+                for stepLoc in move.path.dropLast() where seenPathTiles.insert(stepLoc).inserted {
+                    let norm = BoardMath.normalizedPosition(for: move.seat, location: stepLoc, slotIndex: 0)
+                    let pos = worldPosition(from: norm)
+                    var bMat = UnlitMaterial(color: RoyalTokens.uiColor(for: move.seat).withAlphaComponent(0.62))
+                    bMat.blending = .transparent(opacity: .init(floatLiteral: 0.62))
+                    let bead = ModelEntity(mesh: beadMesh, materials: [bMat])
+                    bead.position = SIMD3(pos.x, 0.0024, pos.z)
+                    rootAnchor.addChild(bead)
+                    pathBeads.append(bead)
+                }
+            }
+
+            guard seenDestinations.insert(move.toLocation).inserted else { continue }
             let norm = BoardMath.normalizedPosition(for: move.seat, location: move.toLocation, slotIndex: 0)
             let worldPos = worldPosition(from: norm)
 
             let color: UIColor = move.isCapture
                 ? UIColor(red: 1.0, green: 0.24, blue: 0.20, alpha: 0.92)
-                : RoyalTokens.uiColor(for: move.seat).withAlphaComponent(0.78)
+                : RoyalTokens.uiColor(for: move.seat).withAlphaComponent(0.82)
             var mat = UnlitMaterial(color: color)
-            mat.blending = .transparent(opacity: .init(floatLiteral: 0.80))
+            mat.blending = .transparent(opacity: .init(floatLiteral: 0.84))
 
             let marker = ModelEntity(mesh: landingBeaconMesh, materials: [mat])
             marker.position = SIMD3(worldPos.x, 0.0032, worldPos.z)
@@ -369,7 +419,6 @@ final class BoardSceneController {
             rootAnchor.addChild(marker)
             landingMarkers.append(marker)
 
-            // Record unambiguous landing destination for 2D ray-plane fallback
             if pawnIdsByDestination[move.toLocation]?.count == 1 {
                 landingDestinationsByPawn.append((pawnId: move.pawnId, norm: norm))
             }
@@ -379,12 +428,18 @@ final class BoardSceneController {
     func clearMoveHighlights() {
         primaryHighlightedPawnIds.removeAll()
         secondaryHighlightedPawnIds.removeAll()
-        for (_, entity) in pawnEntities {
+        for (pawnId, entity) in pawnEntities {
             SoldierMeshFactory.setCollisionEnabled(false, on: entity)
+            let baseScale = pawnBaseScales[pawnId] ?? 1.0
+            entity.scale = SIMD3<Float>(repeating: baseScale)
         }
         for ring in selectionRings.values {
             ring.isEnabled = false
         }
+        for arrow in tokenArrows { arrow.removeFromParent() }
+        tokenArrows.removeAll()
+        for bead in pathBeads { bead.removeFromParent() }
+        pathBeads.removeAll()
         for marker in landingMarkers {
             marker.removeFromParent()
         }
@@ -442,13 +497,79 @@ final class BoardSceneController {
 
     /// Spawns an expanding radial shockwave burst ring on Capture or Crown (`56`) finish.
     func triggerBurstRing(at location: PawnLocation, for seat: Seat, slotIndex: Int = 0, isCapture: Bool) {
+        if isCapture {
+            triggerKillFX(at: location, for: seat, slotIndex: slotIndex, theme: activeCosmetics.killFX)
+        } else {
+            triggerHomeCrownFX(at: location, for: seat, slotIndex: slotIndex)
+        }
+    }
+
+    /// Cosmetic Slot 5 — Kill FX (themed dual-ring impact shockwave + subtle camera shake).
+    func triggerKillFX(at location: PawnLocation, for seat: Seat, slotIndex: Int = 0, theme: KillFXTheme) {
+        let primaryTint: UIColor
+        let secondaryTint: UIColor
+        switch theme {
+        case .royalBurst:    primaryTint = UIColor(red: 1.0, green: 0.30, blue: 0.22, alpha: 1.0); secondaryTint = UIColor(red: 1.0, green: 0.85, blue: 0.22, alpha: 1.0)
+        case .swordSlash:    primaryTint = UIColor(red: 1.0, green: 0.90, blue: 0.35, alpha: 1.0); secondaryTint = .white
+        case .dragonFlame:   primaryTint = UIColor(red: 1.0, green: 0.42, blue: 0.08, alpha: 1.0); secondaryTint = UIColor(red: 1.0, green: 0.84, blue: 0.14, alpha: 1.0)
+        case .starlightNova: primaryTint = UIColor(red: 0.86, green: 0.34, blue: 1.0, alpha: 1.0); secondaryTint = UIColor(red: 0.48, green: 0.92, blue: 1.0, alpha: 1.0)
+        case .thunderStrike: primaryTint = UIColor(red: 0.36, green: 0.86, blue: 1.0, alpha: 1.0); secondaryTint = .white
+        }
+        spawnRing(at: location, for: seat, slotIndex: slotIndex, tint: primaryTint, duration: 0.36, startScale: 0.32, endScale: 2.05)
+        spawnRing(at: location, for: seat, slotIndex: slotIndex, tint: secondaryTint, duration: 0.26, startScale: 0.18, endScale: 1.35)
+        triggerBoardShake(intensity: 0.011, duration: 0.24)
+    }
+
+    /// Cosmetic Slot 6 — Safe Star Shield Pulse (`0.500 s` glowing barrier halo).
+    func triggerSafeShieldFX(at location: PawnLocation, for seat: Seat, slotIndex: Int = 0, theme: SafeFXTheme) {
+        let tint: UIColor
+        switch theme {
+        case .goldenStarPulse: tint = UIColor(red: 1.0, green: 0.88, blue: 0.30, alpha: 1.0)
+        case .aegisShield:     tint = UIColor(red: 0.38, green: 0.84, blue: 1.0, alpha: 1.0)
+        case .lotusBloom:      tint = UIColor(red: 0.95, green: 0.42, blue: 0.88, alpha: 1.0)
+        case .emeraldDome:     tint = UIColor(red: 0.24, green: 0.92, blue: 0.48, alpha: 1.0)
+        }
+        spawnRing(at: location, for: seat, slotIndex: slotIndex, tint: tint, duration: AnimationTimingSpec.safeShieldPulse, startScale: 0.35, endScale: 1.55)
+    }
+
+    /// Cosmetic Slot 7 — Moving Trail FX (glowing ribbon/spark bead dropped behind hopping pawns).
+    func triggerTrailDot(at worldPos: SIMD3<Float>, seat: Seat, theme: TrailFXTheme) {
+        guard theme != .none else { return }
+        let tint: UIColor
+        switch theme {
+        case .goldDust:    tint = UIColor(red: 1.0, green: 0.86, blue: 0.26, alpha: 1.0)
+        case .cometArc:    tint = UIColor(red: 0.56, green: 0.92, blue: 1.0, alpha: 1.0)
+        case .frostShards: tint = UIColor(red: 0.72, green: 0.96, blue: 1.0, alpha: 1.0)
+        case .emberRibbon: tint = UIColor(red: 1.0, green: 0.46, blue: 0.12, alpha: 1.0)
+        case .none:        return
+        }
+        let mesh = burstPlaneMesh ?? MeshResource.generateCylinder(height: 0.001, radius: 0.025)
+        var mat = UnlitMaterial()
+        if let tex = Self.sharedBurstRingTexture() {
+            mat.color = .init(tint: tint, texture: .init(tex))
+        } else {
+            mat.color = .init(tint: tint)
+        }
+        mat.blending = .transparent(opacity: .init(floatLiteral: 0.82))
+        let entity = ModelEntity(mesh: mesh, materials: [mat])
+        entity.position = SIMD3(worldPos.x, 0.0030, worldPos.z)
+        entity.scale = SIMD3<Float>(repeating: 0.26)
+        rootAnchor.addChild(entity)
+        activeBurstRings.append(
+            BurstRingAnimation(entity: entity, elapsed: 0, duration: 0.28, startScale: 0.26, endScale: 0.68)
+        )
+    }
+
+    /// Cosmetic Slot 8 / Home `token_hide` Sparkle Burst.
+    func triggerHomeCrownFX(at location: PawnLocation, for seat: Seat, slotIndex: Int = 0) {
+        spawnRing(at: location, for: seat, slotIndex: slotIndex, tint: UIColor(red: 1.0, green: 0.88, blue: 0.28, alpha: 1.0), duration: 0.48, startScale: 0.35, endScale: 2.35)
+        spawnRing(at: location, for: seat, slotIndex: slotIndex, tint: .white, duration: 0.32, startScale: 0.20, endScale: 1.45)
+    }
+
+    private func spawnRing(at location: PawnLocation, for seat: Seat, slotIndex: Int, tint: UIColor, duration: Double, startScale: Float, endScale: Float) {
         let mesh = burstPlaneMesh ?? MeshResource.generateCylinder(height: 0.001, radius: 0.045)
         let norm = BoardMath.normalizedPosition(for: seat, location: location, slotIndex: slotIndex)
         let pos = worldPosition(from: norm)
-
-        let tint: UIColor = isCapture
-            ? UIColor(red: 1.0, green: 0.30, blue: 0.22, alpha: 1.0)
-            : UIColor(red: 1.0, green: 0.88, blue: 0.32, alpha: 1.0)
 
         var mat = UnlitMaterial()
         if let tex = Self.sharedBurstRingTexture() {
@@ -460,17 +581,11 @@ final class BoardSceneController {
 
         let entity = ModelEntity(mesh: mesh, materials: [mat])
         entity.position = SIMD3(pos.x, 0.0038, pos.z)
-        entity.scale = SIMD3<Float>(repeating: 0.35)
+        entity.scale = SIMD3<Float>(repeating: startScale)
         rootAnchor.addChild(entity)
 
         activeBurstRings.append(
-            BurstRingAnimation(
-                entity: entity,
-                elapsed: 0,
-                duration: isCapture ? 0.34 : 0.44,
-                startScale: 0.35,
-                endScale: isCapture ? 1.85 : 2.25
-            )
+            BurstRingAnimation(entity: entity, elapsed: 0, duration: duration, startScale: startScale, endScale: endScale)
         )
     }
 
@@ -643,6 +758,9 @@ final class BoardSceneController {
                     if segIdx > anim.lastPlayedStepIndex {
                         anim.lastPlayedStepIndex = segIdx
                         anim.onStep(segIdx, isArrowGlide)
+                        if !anim.isCaptureZip {
+                            triggerTrailDot(at: anim.waypoints[segIdx], seat: anim.seat, theme: activeCosmetics.trailFX)
+                        }
                     }
 
                     let a = anim.waypoints[segIdx]
@@ -694,7 +812,7 @@ final class BoardSceneController {
             activeLandingSettles = remainingSettles
         }
 
-        // 5. Advance expanding Capture / Crown radial burst rings
+        // 5. Advance expanding Capture / Safe / Trail / Crown radial burst rings
         if !activeBurstRings.isEmpty {
             var remainingBursts: [BurstRingAnimation] = []
             for var burst in activeBurstRings {
@@ -717,7 +835,15 @@ final class BoardSceneController {
             activeBurstRings = remainingBursts
         }
 
-        // 6. Blocked / Triple-6 board shake
+        // 6. Bouncing 3D pointer arrows (`tokenArrowFx`) over primary movable pawns
+        if !tokenArrows.isEmpty {
+            let bob = Float(sin(idleClock * 11.5)) * 0.011
+            for arrow in tokenArrows {
+                arrow.position.y = 0.094 + bob
+            }
+        }
+
+        // 7. Blocked / Triple-6 board shake
         if shakeRemaining > 0 {
             shakeRemaining = max(0, shakeRemaining - dt)
             let decay = Float(shakeRemaining / 0.28)

@@ -1,0 +1,12 @@
+.git/
+.gitignore
+.env
+.env.*
+.venv/
+venv/
+__pycache__/
+*.pyc
+node_modules/.cache/
+.cache/
+test/
+*.md

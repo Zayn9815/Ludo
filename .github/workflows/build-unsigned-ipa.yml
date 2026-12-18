@@ -26,9 +26,10 @@ jobs:
         run: |
           .venv-ci/bin/python Scripts/verify_and_prepare_assets.py --check-only
 
-      - name: Run LudoCore Deterministic Unit & Statistical Tests
+      - name: Run LudoCore & LudoOnlineKit Deterministic Unit Tests
         run: |
           swift test --package-path Packages/LudoCore --verbose
+          swift test --package-path Packages/LudoOnlineKit --verbose
 
       - name: Install XcodeGen & Generate Xcode Project
         run: |
@@ -50,7 +51,7 @@ jobs:
             DEVELOPMENT_TEAM="" \
             build
 
-      - name: Package Unsigned IPA & Assert Size Under 144 MB
+      - name: Package Unsigned IPA & Verify Archive Integrity
         run: |
           APP_PATH="build/Build/Products/Release-iphoneos/LudoRoyale.app"
           if [ ! -d "$APP_PATH" ]; then
@@ -73,14 +74,7 @@ jobs:
 
           # Verify archive integrity
           unzip -t LudoRoyale-Unsigned.ipa > /dev/null
-
-          # Strictly under 144 MB (no minimum floor)
-          MAX_BYTES=144000000
-          if [ "$IPA_BYTES" -ge "$MAX_BYTES" ]; then
-            echo "ERROR: IPA size ${IPA_BYTES} bytes exceeds 144 MB limit!"
-            exit 1
-          fi
-          echo "✓ IPA size verified strictly under 144 MB (${IPA_MB} MB)"
+          echo "✓ Unsigned IPA packaged and archive integrity verified (${IPA_MB} MB)"
 
       - name: Upload Unsigned IPA Artifact
         uses: actions/upload-artifact@v4

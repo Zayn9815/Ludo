@@ -203,8 +203,8 @@ enum BoardTextureCompositor {
                 }
             }
 
-            // 4. Draw Cross-Arm Arrow Mode Shortcut Bridges when `variant == .arrow`
-            if variant == .arrow {
+            // 4. Draw Cross-Arm Arrow Mode Shortcut Bridges when `variant.usesArrowShortcuts` (Arrow & Blitz)
+            if variant.usesArrowShortcuts {
                 drawArrowModeShortcuts(tile: tile, context: cg)
             }
 

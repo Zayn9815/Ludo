@@ -1,0 +1,239 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - /users/{userId}: PII-free discoverable profile -> uid: string (immutable), displayName: string (1..32), photoURL: string|null (optional <= 2048), trophies: int (>= 0, server-authoritative), wins: int (>= 0, server-authoritative), countryCode: string (2..4), createdAt: timestamp (immutable, == request.time on create), updatedAt: timestamp (== request.time)
+// - /users_private/{userId}: Owner-readable, server-authoritative wallet/vault -> uid: string, coins: int, gems: int, fusionShards: int (optional), ownedPassIds: list (optional), ownedCosmeticIds: list (optional), updatedAt: timestamp
+// - /rooms/{roomId}: 7-digit private/public match rooms -> roomId: string (immutable, == 'room_' + roomCode), roomCode: string (7 digits, immutable), hostUid: string (immutable), variant: string (<= 24, immutable), playerCount: int (2..4, immutable), stakeTier: string (<= 24, immutable), status: string (waiting|active|finished), memberIds: list (1..playerCount unique UIDs), createdAt: timestamp (immutable), updatedAt: timestamp
+// - /clubs/{clubId}: Social clubs -> clubId: string (immutable), name: string (2..40), tag: string (2..6), ownerUid: string (immutable), memberIds: list (1..100 unique UIDs), dragonBossHP: int (0..1000, server-authoritative), createdAt: timestamp (immutable), updatedAt: timestamp
+// - /clubs/{clubId}/messages/{messageId}: Club chat & server-authored gifts -> senderUid: string (immutable), senderName: string (1..32), text: string (1..300), giftKind: null on client writes (server-authored gifts via Admin SDK), createdAt: timestamp (immutable, == request.time)
+// - /leaderboards/{scope}/entries/{entryUid}: Server-authored leaderboard rankings (read-only for authenticated users)
+//
+// Access Matrix:
+// - /users/{userId}: get/list: any signed-in user (PII-free); create: owner only (trophies == 0, wins == 0, timestamps pinned); update: owner only (displayName/photoURL/countryCode/updatedAt only; uid/trophies/wins/createdAt immutable); delete: owner only
+// - /users_private/{userId}: get: owner only; list/create/update/delete: denied (Cloud Run Admin SDK authoritative for wallet & IAP entitlements)
+// - /rooms/{roomId}: get: any signed-in user (join-by-7-digit-ID lookup); list: host or member only; create: signed-in host (roomId == 'room_' + roomCode, memberIds == [uid], status == 'waiting'); update: host strictly starting waiting -> active (with >= 2 members, config & memberIds immutable) OR self-joining player strictly appending own UID via .concat([uid]); delete: host only while status == 'waiting'
+// - /clubs/{clubId}: get/list: any signed-in user; create: signed-in owner (memberIds == [uid], dragonBossHP == 1000); update: owner editing name/tag only OR non-owner self-join via .concat([uid]) / self-leave via .removeAll([uid]); delete: owner only
+// - /clubs/{clubId}/messages/{messageId}: get/list/create: verified club members only (senderUid == uid, senderName matched against /users profile when present, giftKind == null, createdAt == request.time); update: denied; delete: sender or club owner
+// - /leaderboards/{scope}/entries/{entryUid}: get/list: any signed-in user; write: denied (Cloud Run Admin SDK only)
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidUrl(url) {
+      return url is string && url.size() <= 2048 && (url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    function isValidPublicUserCreate(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'trophies', 'wins', 'countryCode', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'trophies', 'wins', 'countryCode', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 32
+        && (!('photoURL' in data) || data.photoURL == null || data.photoURL == '' || isValidUrl(data.photoURL))
+        && data.trophies is int && data.trophies >= 0 && data.trophies <= 999999
+        && data.wins is int && data.wins >= 0 && data.wins <= 999999
+        && data.countryCode is string && data.countryCode.size() >= 2 && data.countryCode.size() <= 4
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicUserUpdate(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'trophies', 'wins', 'countryCode', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'trophies', 'wins', 'countryCode', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 32
+        && (!('photoURL' in data) || data.photoURL == null || data.photoURL == '' || isValidUrl(data.photoURL))
+        && data.trophies is int && data.trophies >= 0 && data.trophies <= 999999
+        && data.wins is int && data.wins >= 0 && data.wins <= 999999
+        && data.countryCode is string && data.countryCode.size() >= 2 && data.countryCode.size() <= 4
+        && (!('createdAt' in data) || data.createdAt is timestamp)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoom(data) {
+      return data.keys().hasAll(['roomId', 'roomCode', 'hostUid', 'variant', 'playerCount', 'stakeTier', 'status', 'memberIds', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['roomId', 'roomCode', 'hostUid', 'variant', 'playerCount', 'stakeTier', 'status', 'memberIds', 'createdAt', 'updatedAt'])
+        && data.roomId is string && data.roomId.size() >= 4 && data.roomId.size() <= 64
+        && data.roomCode is string && data.roomCode.matches("^[0-9]{7}$")
+        && data.hostUid is string && data.hostUid.size() >= 1 && data.hostUid.size() <= 128
+        && data.variant is string && data.variant.size() >= 1 && data.variant.size() <= 24
+        && data.playerCount is int && data.playerCount >= 2 && data.playerCount <= 4
+        && data.stakeTier is string && data.stakeTier.size() >= 1 && data.stakeTier.size() <= 24
+        && data.status in ['waiting', 'active', 'finished']
+        && data.memberIds is list && data.memberIds.size() >= 1 && data.memberIds.size() <= data.playerCount
+        && data.memberIds.size() == data.memberIds.toSet().size()
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isHostStartingWaitingRoom() {
+      return resource.data.hostUid == request.auth.uid
+        && resource.data.status == 'waiting'
+        && request.resource.data.status == 'active'
+        && resource.data.memberIds.size() >= 2
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']);
+    }
+
+    function isSelfJoiningRoom() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds', 'updatedAt'])
+        && resource.data.status == 'waiting'
+        && !(request.auth.uid in resource.data.memberIds)
+        && request.resource.data.memberIds == resource.data.memberIds.concat([request.auth.uid])
+        && request.resource.data.memberIds.size() <= resource.data.playerCount;
+    }
+
+    function isValidClub(data) {
+      return data.keys().hasAll(['clubId', 'name', 'tag', 'ownerUid', 'memberIds', 'dragonBossHP', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['clubId', 'name', 'tag', 'ownerUid', 'memberIds', 'dragonBossHP', 'createdAt', 'updatedAt'])
+        && data.clubId is string && data.clubId.size() >= 2 && data.clubId.size() <= 64
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 40
+        && data.tag is string && data.tag.size() >= 2 && data.tag.size() <= 6
+        && data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128
+        && data.memberIds is list && data.memberIds.size() >= 1 && data.memberIds.size() <= 100
+        && data.memberIds.size() == data.memberIds.toSet().size()
+        && data.dragonBossHP is int && data.dragonBossHP >= 0 && data.dragonBossHP <= 1000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isSelfTogglingClubMembership() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds', 'updatedAt'])
+        && request.auth.uid != resource.data.ownerUid
+        && (
+          (
+            !(request.auth.uid in resource.data.memberIds)
+            && request.resource.data.memberIds == resource.data.memberIds.concat([request.auth.uid])
+            && request.resource.data.memberIds.size() <= 100
+          )
+          || (
+            (request.auth.uid in resource.data.memberIds)
+            && request.resource.data.memberIds == resource.data.memberIds.removeAll([request.auth.uid])
+          )
+        );
+    }
+
+    function isValidClubMessage(data) {
+      return data.keys().hasAll(['senderUid', 'senderName', 'text', 'createdAt'])
+        && data.keys().hasOnly(['senderUid', 'senderName', 'text', 'giftKind', 'createdAt'])
+        && data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 32
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 300
+        && (!('giftKind' in data) || data.giftKind == null)
+        && data.createdAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get, list: if isAuthenticated();
+      allow create: if isOwner(userId)
+        && isValidPublicUserCreate(request.resource.data)
+        && request.resource.data.uid == userId
+        && request.resource.data.trophies == 0
+        && request.resource.data.wins == 0
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidPublicUserUpdate(request.resource.data)
+        && areImmutableFieldsUnchanged(['uid', 'trophies', 'wins'])
+        && (
+          ('createdAt' in resource.data)
+            ? areImmutableFieldsUnchanged(['createdAt'])
+            : !('createdAt' in request.resource.data)
+        )
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isOwner(userId);
+    }
+
+    match /users_private/{userId} {
+      allow get: if isOwner(userId);
+      allow list, create, update, delete: if false;
+    }
+
+    match /rooms/{roomId} {
+      allow get: if isAuthenticated();
+      allow list: if isAuthenticated()
+        && (resource.data.hostUid == request.auth.uid || request.auth.uid in resource.data.memberIds);
+      allow create: if isAuthenticated()
+        && isValidRoom(request.resource.data)
+        && request.resource.data.roomId == roomId
+        && request.resource.data.roomId == 'room_' + request.resource.data.roomCode
+        && request.resource.data.hostUid == request.auth.uid
+        && request.resource.data.memberIds == [request.auth.uid]
+        && request.resource.data.status == 'waiting'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isAuthenticated()
+        && isValidRoom(request.resource.data)
+        && request.resource.data.updatedAt == request.time
+        && (isHostStartingWaitingRoom() || isSelfJoiningRoom());
+      allow delete: if isAuthenticated()
+        && resource.data.hostUid == request.auth.uid
+        && resource.data.status == 'waiting';
+    }
+
+    match /clubs/{clubId} {
+      allow get, list: if isAuthenticated();
+      allow create: if isAuthenticated()
+        && isValidClub(request.resource.data)
+        && request.resource.data.clubId == clubId
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.memberIds == [request.auth.uid]
+        && request.resource.data.dragonBossHP == 1000
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isAuthenticated()
+        && isValidClub(request.resource.data)
+        && request.resource.data.updatedAt == request.time
+        && (
+          (
+            resource.data.ownerUid == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'tag', 'updatedAt'])
+          )
+          || isSelfTogglingClubMembership()
+        );
+      allow delete: if isAuthenticated() && resource.data.ownerUid == request.auth.uid;
+
+      match /messages/{messageId} {
+        allow get, list: if isAuthenticated()
+          && exists(/databases/$(database)/documents/clubs/$(clubId))
+          && request.auth.uid in get(/databases/$(database)/documents/clubs/$(clubId)).data.memberIds;
+        allow create: if isAuthenticated()
+          && isValidClubMessage(request.resource.data)
+          && request.resource.data.senderUid == request.auth.uid
+          && request.resource.data.createdAt == request.time
+          && exists(/databases/$(database)/documents/clubs/$(clubId))
+          && request.auth.uid in get(/databases/$(database)/documents/clubs/$(clubId)).data.memberIds
+          && (
+            !exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            || request.resource.data.senderName == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.displayName
+          );
+        allow update: if false;
+        allow delete: if isAuthenticated()
+          && (
+            resource.data.senderUid == request.auth.uid
+            || (exists(/databases/$(database)/documents/clubs/$(clubId))
+                && get(/databases/$(database)/documents/clubs/$(clubId)).data.ownerUid == request.auth.uid)
+          );
+      }
+    }
+
+    match /leaderboards/{scope}/entries/{entryUid} {
+      allow get, list: if isAuthenticated();
+      allow write: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

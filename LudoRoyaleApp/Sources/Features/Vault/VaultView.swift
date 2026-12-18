@@ -1,11 +1,13 @@
 import SwiftUI
 import LudoCore
 
-/// Cohesive Ludo Star Collection Vault — all 6 Boards, 6 Dices, and 6 Sculpted Soldiers unlocked from launch,
-/// pairing a live 3D RealityKit turntable preview with rounded jewel cards and `< ~80 MB` active-theme-only memory hygiene.
+/// Brand-new 8-Slot Gameplay Cosmetics + Profile Frames Collection Vault (`VaultView`)
+/// with live 3D RealityKit preview turntable, rarity tiers (`Common -> Mythic`),
+/// Metal diagonal shine sweeps, and direct entry to the Cosmetic Fusion Lab.
 struct VaultView: View {
     @Environment(\.dismiss) private var dismiss
 
+    /// Preserved 3-case enum required by `VaultPreview3DView`.
     enum Category: String, CaseIterable, Identifiable {
         case boards = "BOARDS"
         case dices = "DICES"
@@ -13,269 +15,326 @@ struct VaultView: View {
         var id: String { rawValue }
     }
 
+    enum SlotTab: String, CaseIterable, Identifiable {
+        case boards = "BOARDS"
+        case dices = "DICES"
+        case auras = "AURAS"
+        case tokens = "TOKENS"
+        case killFX = "KILL FX"
+        case safeFX = "SAFE FX"
+        case trails = "TRAILS"
+        case entryFX = "ENTRY FX"
+        case frames = "FRAMES"
+
+        var id: String { rawValue }
+
+        var preview3DCategory: Category {
+            switch self {
+            case .boards, .entryFX, .frames: return .boards
+            case .dices, .auras: return .dices
+            case .tokens, .killFX, .safeFX, .trails: return .soldiers
+            }
+        }
+    }
+
     let coordinator: AppCoordinator
-    @State private var selectedCategory: Category = .boards
+    @State private var selectedTab: SlotTab = .boards
 
     var body: some View {
-        ZStack {
-            LudoStarDamaskBackground()
+        ArcadeModalShell(
+            title: "COLLECTION VAULT",
+            subtitle: "8 Gameplay Cosmetic Slots + Profile Flair",
+            onClose: {
+                coordinator.audio.playUITap()
+                dismiss()
+            }
+        ) {
+            VStack(spacing: 10) {
+                // Live 3D RealityKit Turntable Stage + Fusion Lab CTA
+                ZStack(alignment: .bottomTrailing) {
+                    VaultPreview3DView(
+                        category: selectedTab.preview3DCategory,
+                        cosmetics: coordinator.settings.cosmetics
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .strokeBorder(ArcadePalette.goldBorderGradient, lineWidth: 2)
+                    )
 
-            VStack(spacing: 12) {
-                headerBar
-                    .padding(.horizontal, 16)
-                    .padding(.top, 14)
+                    Button {
+                        coordinator.audio.playUITap()
+                        coordinator.presentedSheet = .fusion
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "sparkles")
+                            Text("FUSION LAB (\(coordinator.profileStore.profile.fusionShards))")
+                                .font(ArcadeFont.extraBold(10))
+                        }
+                        .foregroundStyle(Color.black)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(ArcadePalette.goldBright, in: Capsule())
+                        .shadow(color: .black.opacity(0.45), radius: 4, x: 0, y: 2)
+                    }
+                    .buttonStyle(ArcadePressStyle())
+                    .padding(10)
+                }
+                .padding(.horizontal, 14)
 
-                VaultPreview3DView(
-                    category: selectedCategory,
-                    cosmetics: coordinator.settings.cosmetics
-                )
-                .padding(.horizontal, 16)
+                // Horizontally Scrollable 9-Slot Tab Ribbon
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(SlotTab.allCases) { tab in
+                            let selected = (selectedTab == tab)
+                            Button {
+                                coordinator.audio.playUITap()
+                                selectedTab = tab
+                            } label: {
+                                Text(tab.rawValue)
+                                    .font(ArcadeFont.extraBold(11))
+                                    .foregroundStyle(selected ? Color.black : .white)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
+                                    .background(selected ? ArcadePalette.goldBright : ArcadePalette.plumCard, in: Capsule())
+                                    .overlay(
+                                        Capsule()
+                                            .strokeBorder(selected ? .white : ArcadePalette.subtleRim, lineWidth: selected ? 1.8 : 1.1)
+                                    )
+                            }
+                            .buttonStyle(ArcadePressStyle())
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                }
 
-                categoryTabPills
-                    .padding(.horizontal, 16)
-
+                // Active Slot Card Grid
                 ScrollView(showsIndicators: false) {
                     LazyVGrid(
                         columns: [
-                            GridItem(.flexible(), spacing: 12),
-                            GridItem(.flexible(), spacing: 12)
+                            GridItem(.flexible(), spacing: 10),
+                            GridItem(.flexible(), spacing: 10)
                         ],
-                        spacing: 12
+                        spacing: 10
                     ) {
-                        switch selectedCategory {
-                        case .boards:
-                            ForEach(BoardTheme.allCases) { theme in
-                                boardCard(theme)
-                            }
-                        case .dices:
-                            ForEach(DiceTheme.allCases) { theme in
-                                diceCard(theme)
-                            }
-                        case .soldiers:
-                            ForEach(SoldierTheme.allCases) { theme in
-                                soldierCard(theme)
-                            }
-                        }
+                        slotGridContent
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 28)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 26)
                 }
             }
         }
-        .preferredColorScheme(.dark)
     }
 
-    private var headerBar: some View {
-        HStack {
-            HStack(spacing: 8) {
-                Image(systemName: "crown.fill")
-                    .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(RoyalTokens.burnishedGold)
-                Text("COLLECTION VAULT")
-                    .font(.system(size: 19, weight: .black, design: .rounded))
-                    .foregroundStyle(RoyalTokens.softGold)
-            }
-
-            Spacer()
-
-            Button {
-                coordinator.audio.playUITap()
-                dismiss()
-            } label: {
-                Text("DONE")
-                    .font(.system(size: 13, weight: .black, design: .rounded))
-                    .foregroundStyle(Color.black)
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 40)
-                    .background(RoyalTokens.burnishedGold, in: Capsule())
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
-    private var categoryTabPills: some View {
-        HStack(spacing: 8) {
-            ForEach(Category.allCases) { category in
-                let selected = (selectedCategory == category)
-                Button {
-                    coordinator.audio.playUITap()
-                    selectedCategory = category
-                } label: {
-                    Text(category.rawValue)
-                        .font(.system(size: 13, weight: .black, design: .rounded))
-                        .foregroundStyle(selected ? Color.black : .white)
-                        .frame(maxWidth: .infinity, minHeight: 40)
-                        .background(
-                            Capsule()
-                                .fill(selected ? RoyalTokens.burnishedGold : RoyalTokens.navyCard)
-                        )
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(selected ? Color.white.opacity(0.6) : RoyalTokens.subtleRim, lineWidth: 1.2)
-                        )
+    @ViewBuilder
+    private var slotGridContent: some View {
+        switch selectedTab {
+        case .boards:
+            ForEach(BoardTheme.allCases) { item in
+                cosmeticCard(
+                    title: item.title,
+                    subtitle: item.subtitle,
+                    rarity: item.rarity,
+                    equipped: coordinator.settings.cosmetics.board == item,
+                    thumbImage: item.thumbnailAssetName,
+                    symbol: nil
+                ) {
+                    coordinator.settings.cosmetics.board = item
                 }
-                .buttonStyle(.plain)
+            }
+        case .dices:
+            ForEach(DiceTheme.allCases) { item in
+                cosmeticCard(
+                    title: item.title,
+                    subtitle: item.subtitle,
+                    rarity: item.rarity,
+                    equipped: coordinator.settings.cosmetics.dice == item,
+                    thumbImage: nil,
+                    symbol: "die.face.6.fill"
+                ) {
+                    coordinator.settings.cosmetics.dice = item
+                }
+            }
+        case .auras:
+            ForEach(DiceAuraTheme.allCases) { item in
+                cosmeticCard(
+                    title: item.title,
+                    subtitle: "3-Layer Roll & Six FX",
+                    rarity: item.rarity,
+                    equipped: coordinator.settings.cosmetics.diceAura == item,
+                    thumbImage: nil,
+                    symbol: "flame.circle.fill"
+                ) {
+                    coordinator.settings.cosmetics.diceAura = item
+                }
+            }
+        case .tokens:
+            ForEach(SoldierTheme.allCases) { item in
+                cosmeticCard(
+                    title: item.title,
+                    subtitle: item.subtitle,
+                    rarity: item.rarity,
+                    equipped: coordinator.settings.cosmetics.soldier == item,
+                    thumbImage: nil,
+                    symbol: "crown.fill"
+                ) {
+                    coordinator.settings.cosmetics.soldier = item
+                }
+            }
+        case .killFX:
+            ForEach(KillFXTheme.allCases) { item in
+                cosmeticCard(
+                    title: item.title,
+                    subtitle: "Capture Shockwave FX",
+                    rarity: item.rarity,
+                    equipped: coordinator.settings.cosmetics.killFX == item,
+                    thumbImage: nil,
+                    symbol: "burst.fill"
+                ) {
+                    coordinator.settings.cosmetics.killFX = item
+                }
+            }
+        case .safeFX:
+            ForEach(SafeFXTheme.allCases) { item in
+                cosmeticCard(
+                    title: item.title,
+                    subtitle: "Safe Star Shield FX",
+                    rarity: item.rarity,
+                    equipped: coordinator.settings.cosmetics.safeFX == item,
+                    thumbImage: nil,
+                    symbol: "shield.checkered"
+                ) {
+                    coordinator.settings.cosmetics.safeFX = item
+                }
+            }
+        case .trails:
+            ForEach(TrailFXTheme.allCases) { item in
+                cosmeticCard(
+                    title: item.title,
+                    subtitle: "Moving Hop Trail FX",
+                    rarity: item.rarity,
+                    equipped: coordinator.settings.cosmetics.trailFX == item,
+                    thumbImage: nil,
+                    symbol: "sparkles"
+                ) {
+                    coordinator.settings.cosmetics.trailFX = item
+                }
+            }
+        case .entryFX:
+            ForEach(MatchEntryFXTheme.allCases) { item in
+                cosmeticCard(
+                    title: item.title,
+                    subtitle: "1.0s Match Launch Banner",
+                    rarity: item.rarity,
+                    equipped: coordinator.settings.cosmetics.entryFX == item,
+                    thumbImage: nil,
+                    symbol: "flag.2.crossed.fill"
+                ) {
+                    coordinator.settings.cosmetics.entryFX = item
+                }
+            }
+        case .frames:
+            ForEach(ProfileFrameTheme.allCases) { item in
+                cosmeticCard(
+                    title: item.title,
+                    subtitle: "Avatar Portrait Frame",
+                    rarity: item.rarity,
+                    equipped: coordinator.settings.cosmetics.profileFrame == item,
+                    thumbImage: nil,
+                    symbol: "person.crop.circle.badge.checkmark"
+                ) {
+                    coordinator.settings.cosmetics.profileFrame = item
+                }
             }
         }
     }
 
-    private func boardCard(_ theme: BoardTheme) -> some View {
-        let equipped = coordinator.settings.cosmetics.board == theme
+    private func cosmeticCard(
+        title: String,
+        subtitle: String,
+        rarity: CosmeticRarity,
+        equipped: Bool,
+        thumbImage: String?,
+        symbol: String?,
+        onEquip: @escaping () -> Void
+    ) -> some View {
+        let rarityColor = color(for: rarity)
         return Button {
             coordinator.audio.playUITap()
-            coordinator.settings.cosmetics.board = theme
+            onEquip()
         } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                Image(theme.thumbnailAssetName)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(height: 112)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            VStack(alignment: .leading, spacing: 6) {
+                ZStack(alignment: .topTrailing) {
+                    if let thumbImage {
+                        Image(thumbImage)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(height: 86)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    } else {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [rarityColor.opacity(0.45), ArcadePalette.plumDeepest],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                            .frame(height: 86)
+                            .overlay {
+                                if let symbol {
+                                    Image(systemName: symbol)
+                                        .font(.system(size: 32, weight: .black))
+                                        .foregroundStyle(rarityColor)
+                                        .shadow(color: .black.opacity(0.45), radius: 3, x: 0, y: 2)
+                                }
+                            }
+                    }
 
-                Text(theme.title)
-                    .font(.system(size: 14, weight: .heavy, design: .rounded))
-                    .foregroundStyle(RoyalTokens.champagneText)
+                    Text(rarity.title)
+                        .font(ArcadeFont.extraBold(8))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(rarityColor, in: Capsule())
+                        .padding(6)
+                }
+
+                Text(title)
+                    .font(ArcadeFont.extraBold(12.5))
+                    .foregroundStyle(.white)
                     .lineLimit(1)
 
                 HStack {
-                    Text(equipped ? "EQUIPPED" : theme.subtitle)
-                        .font(.system(size: 11, weight: equipped ? .black : .semibold, design: .rounded))
-                        .foregroundStyle(equipped ? RoyalTokens.burnishedGold : RoyalTokens.champagneText.opacity(0.70))
+                    Text(equipped ? "EQUIPPED" : subtitle)
+                        .font(ArcadeFont.bold(9.5))
+                        .foregroundStyle(equipped ? ArcadePalette.emeraldButton.top : .white.opacity(0.70))
                         .lineLimit(1)
-                    Spacer(minLength: 4)
+                    Spacer(minLength: 2)
                     if equipped {
                         Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(RoyalTokens.burnishedGold)
+                            .font(.system(size: 14))
+                            .foregroundStyle(ArcadePalette.emeraldButton.top)
                     }
                 }
             }
-            .padding(12)
-            .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(RoyalTokens.navyCard)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(equipped ? RoyalTokens.burnishedGold : RoyalTokens.subtleRim, lineWidth: equipped ? 2.2 : 1)
-            )
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(theme.title), \(equipped ? "Equipped" : "Unlocked")")
-    }
-
-    private func diceCard(_ theme: DiceTheme) -> some View {
-        let equipped = coordinator.settings.cosmetics.dice == theme
-        let swatch = diceSwatchColor(for: theme)
-        return Button {
-            coordinator.audio.playUITap()
-            coordinator.settings.cosmetics.dice = theme
-        } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Image(systemName: "die.face.6.fill")
-                        .font(.title2)
-                        .foregroundStyle(swatch)
-                        .frame(width: 42, height: 42)
-                        .background(swatch.opacity(0.18), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    Spacer()
-                    if equipped {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(RoyalTokens.burnishedGold)
-                    }
-                }
-                Text(theme.title)
-                    .font(.system(size: 14, weight: .heavy, design: .rounded))
-                    .foregroundStyle(RoyalTokens.champagneText)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-                Text(equipped ? "EQUIPPED" : theme.subtitle)
-                    .font(.system(size: 11, weight: equipped ? .black : .semibold, design: .rounded))
-                    .foregroundStyle(equipped ? RoyalTokens.burnishedGold : RoyalTokens.champagneText.opacity(0.70))
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
+            .padding(10)
+            .background(ArcadePalette.plumCard, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(equipped ? ArcadePalette.goldBright : rarityColor.opacity(0.65), lineWidth: equipped ? 2.4 : 1.3)
             }
-            .padding(14)
-            .frame(maxWidth: .infinity, minHeight: 126, alignment: .topLeading)
-            .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(RoyalTokens.navyCard)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(equipped ? RoyalTokens.burnishedGold : RoyalTokens.subtleRim, lineWidth: equipped ? 2.2 : 1)
-            )
+            .arcadeShineSweep(enabled: rarity == .legendary || rarity == .mythic, intensity: 0.30)
         }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(theme.title), \(equipped ? "Equipped" : "Unlocked")")
+        .buttonStyle(ArcadePressStyle())
     }
 
-    private func soldierCard(_ theme: SoldierTheme) -> some View {
-        let equipped = coordinator.settings.cosmetics.soldier == theme
-        return Button {
-            coordinator.audio.playUITap()
-            coordinator.settings.cosmetics.soldier = theme
-        } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Image(systemName: soldierSymbol(for: theme))
-                        .font(.title3.weight(.bold))
-                        .foregroundStyle(RoyalTokens.burnishedGold)
-                        .frame(width: 42, height: 42)
-                        .background(RoyalTokens.burnishedGold.opacity(0.18), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    Spacer()
-                    if equipped {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(RoyalTokens.burnishedGold)
-                    }
-                }
-                Text(theme.title)
-                    .font(.system(size: 14, weight: .heavy, design: .rounded))
-                    .foregroundStyle(RoyalTokens.champagneText)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-                Text(equipped ? "EQUIPPED" : theme.subtitle)
-                    .font(.system(size: 11, weight: equipped ? .black : .semibold, design: .rounded))
-                    .foregroundStyle(equipped ? RoyalTokens.burnishedGold : RoyalTokens.champagneText.opacity(0.70))
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, minHeight: 126, alignment: .topLeading)
-            .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(RoyalTokens.navyCard)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(equipped ? RoyalTokens.burnishedGold : RoyalTokens.subtleRim, lineWidth: equipped ? 2.2 : 1)
-            )
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(theme.title), \(equipped ? "Equipped" : "Unlocked")")
-    }
-
-    private func diceSwatchColor(for theme: DiceTheme) -> Color {
-        switch theme {
-        case .ivoryPearl: return Color(red: 0.96, green: 0.93, blue: 0.86)
-        case .royalGold24K: return RoyalTokens.burnishedGold
-        case .moltenObsidian: return Color(red: 0.98, green: 0.48, blue: 0.16)
-        case .sapphireCrystal: return Color(red: 0.30, green: 0.62, blue: 1.0)
-        case .damascusSteel: return Color(red: 0.78, green: 0.82, blue: 0.88)
-        case .emeraldCasino: return Color(red: 0.22, green: 0.82, blue: 0.50)
-        }
-    }
-
-    private func soldierSymbol(for theme: SoldierTheme) -> String {
-        switch theme {
-        case .classicPin: return "crown.fill"
-        case .armoredKnight: return "shield.lefthalf.filled"
-        case .royalCrownJewel: return "seal.fill"
-        case .goldenLion: return "shield.checkered"
-        case .crystalPrism: return "diamond.fill"
-        case .chessKing: return "checkerboard.shield"
+    private func color(for rarity: CosmeticRarity) -> Color {
+        switch rarity {
+        case .common:    return Color(red: 0.60, green: 0.68, blue: 0.78)
+        case .rare:      return ArcadePalette.skyButton.top
+        case .epic:      return ArcadePalette.amethystButton.top
+        case .legendary: return ArcadePalette.goldBright
+        case .mythic:    return ArcadePalette.rubyButton.top
         }
     }
 }

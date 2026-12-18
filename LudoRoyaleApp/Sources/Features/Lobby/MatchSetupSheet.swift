@@ -1,583 +1,347 @@
 import SwiftUI
 import LudoCore
 
-/// Authentic Ludo Star Match Setup screen featuring:
-/// - All 4 real offline variation medallions: **CLASSIC**, **QUICK**, **ARROW**, **MASTER**
-/// - Dynamic rule summary pill
-/// - `2P / 3P / 4P` selector with 1-tap 1v1 diagonal corner swap (`Red & Yellow` <-> `Green & Blue`)
-/// - Rounded-sans Human/Bot player rows (Seat 0 pre-filled with `OfflineProfileStore` Display Name)
-/// - Capture-Gate toggle (Quick Mode), Podium Finish toggle (3P/4P), Team Up 2v2 toggle, Turn Timer pills, and glossy 3D `START` CTA.
+/// Brand-new Velvet & Gold Bet Card Carousel + Glossy Rule Variant Medallions (`mutb_bet_card_*` + `lobby2`/`lobby3`).
+/// Replaces the legacy green/dark setup sheet completely.
 struct MatchSetupSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     let coordinator: AppCoordinator
+    let initialMode: PlayMode
+    let initialVariant: RuleVariant
+    let initialPlayerCount: Int
 
-    @State private var selectedVariant: RuleVariant
+    @State private var playMode: PlayMode
+    @State private var variant: RuleVariant
     @State private var playerCount: Int
-    @State private var teamUpEnabled: Bool
-    @State private var useAltDiagonalIn2P: Bool = false
-    @State private var quickCaptureGateEnabled: Bool = true
-    @State private var continueForPodium: Bool = true
+    @State private var selectedBetTier: BetTableTier = .gold
+    @State private var masterStyle: MasterBlockadeStyle = .jointTokenAuthentic
+    @State private var quickCaptureGate: Bool
+    @State private var undoEnabled: Bool = true
     @State private var turnTimer: TurnTimerOption = .twenty
-    @State private var playerNames: [Int: String]
-    @State private var botIndices: Set<Int>
 
-    init(coordinator: AppCoordinator, initialMode: PlayMode, initialVariant: RuleVariant) {
+    init(
+        coordinator: AppCoordinator,
+        initialMode: PlayMode,
+        initialVariant: RuleVariant,
+        initialPlayerCount: Int = 4
+    ) {
         self.coordinator = coordinator
-        _selectedVariant = State(initialValue: initialVariant)
-        _teamUpEnabled = State(initialValue: initialMode == .teamUp2v2)
-        _playerCount = State(initialValue: initialMode == .teamUp2v2 ? 4 : 2)
-        _botIndices = State(initialValue: initialMode == .vsBots || initialMode == .teamUp2v2 ? [1, 2, 3] : [])
-        _playerNames = State(initialValue: [
-            0: coordinator.profileStore.profile.displayName,
-            1: "Player 2",
-            2: "Player 3",
-            3: "Player 4"
-        ])
-    }
-
-    private var effectivePlayerCount: Int {
-        teamUpEnabled ? 4 : playerCount
-    }
-
-    private var activeSeats: [Seat] {
-        switch effectivePlayerCount {
-        case 2:
-            return useAltDiagonalIn2P ? [.green, .blue] : [.red, .yellow]
-        case 3:
-            return [.red, .green, .yellow]
-        default:
-            return [.red, .green, .yellow, .blue]
-        }
+        self.initialMode = initialMode
+        self.initialVariant = initialVariant
+        self.initialPlayerCount = initialPlayerCount
+        _playMode = State(initialValue: initialMode)
+        _variant = State(initialValue: initialVariant)
+        _playerCount = State(initialValue: initialMode == .teamUp2v2 ? 4 : initialPlayerCount)
+        _quickCaptureGate = State(initialValue: initialVariant.defaultCaptureGateEnabled)
     }
 
     var body: some View {
-        ZStack(alignment: .top) {
-            LinearGradient(
-                colors: [RoyalTokens.offlineBgTop, RoyalTokens.offlineBgBottom],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea()
-
-            VStack(spacing: 14) {
-                headerPlaque
-
-                ScrollView(showsIndicators: false) {
-                    VStack(spacing: 18) {
-                        // MARK: - SELECT VARIATION (4 True Offline Variations!)
-                        VStack(spacing: 10) {
-                            Text("SELECT VARIATION")
-                                .font(.system(size: 16, weight: .black, design: .rounded))
-                                .foregroundStyle(Color(red: 0.14, green: 0.27, blue: 0.08))
-
-                            HStack(spacing: 14) {
-                                ForEach(RuleVariant.allCases) { variant in
-                                    variationMedallion(variant)
-                                }
-                            }
-
-                            Text(dynamicRuleSummary)
-                                .font(.system(size: 12, weight: .bold, design: .rounded))
-                                .foregroundStyle(.white)
-                                .multilineTextAlignment(.center)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 7)
-                                .background(Color.black.opacity(0.24), in: Capsule())
-                        }
-
-                        // MARK: - CHOOSE NAME AND COLOR
-                        VStack(spacing: 10) {
-                            Text("CHOOSE NAME AND COLOR")
-                                .font(.system(size: 15, weight: .black, design: .rounded))
-                                .foregroundStyle(Color(red: 0.14, green: 0.27, blue: 0.08))
-
-                            VStack(spacing: 12) {
-                                HStack(spacing: 18) {
-                                    playerCountCheckbox(count: 2, label: "2P")
-                                    playerCountCheckbox(count: 3, label: "3P")
-                                    playerCountCheckbox(count: 4, label: "4P")
-
-                                    if !teamUpEnabled && playerCount == 2 {
-                                        Button {
-                                            coordinator.audio.playUITap()
-                                            useAltDiagonalIn2P.toggle()
-                                        } label: {
-                                            HStack(spacing: 4) {
-                                                Image(systemName: "arrow.triangle.2.circlepath")
-                                                    .font(.system(size: 12, weight: .black))
-                                                Text("SWAP")
-                                                    .font(.system(size: 11, weight: .black, design: .rounded))
-                                            }
-                                            .foregroundStyle(RoyalTokens.softGold)
-                                            .padding(.horizontal, 10)
-                                            .frame(minHeight: 36)
-                                            .background(RoyalTokens.offlineInputFill, in: Capsule())
-                                            .overlay(Capsule().strokeBorder(RoyalTokens.burnishedGold.opacity(0.6), lineWidth: 1))
-                                        }
-                                        .buttonStyle(.plain)
-                                        .accessibilityLabel("Swap 1v1 diagonal corners")
-                                    }
-                                }
-                                .padding(.top, 2)
-
-                                VStack(spacing: 9) {
-                                    ForEach(Array(activeSeats.enumerated()), id: \.element) { rowIdx, seat in
-                                        playerRow(rowIndex: rowIdx, seat: seat)
-                                    }
-                                }
-                            }
-                            .padding(16)
-                            .frame(maxWidth: .infinity)
-                            .background(
-                                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                    .fill(RoyalTokens.offlineCardFill)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                    .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
-                            )
-                            .padding(.horizontal, 20)
-                        }
-
-                        // MARK: - RULE & MATCH OPTIONS PILLS
-                        VStack(spacing: 10) {
-                            HStack(spacing: 12) {
-                                optionTogglePill(
-                                    title: "TEAM UP 2v2",
-                                    icon: "person.2.wave.2.fill",
-                                    isOn: teamUpEnabled
-                                ) {
-                                    coordinator.audio.playUITap()
-                                    teamUpEnabled.toggle()
-                                    if teamUpEnabled {
-                                        playerCount = 4
-                                    }
-                                }
-
-                                if selectedVariant == .quick {
-                                    optionTogglePill(
-                                        title: "CAPTURE GATE",
-                                        icon: quickCaptureGateEnabled ? "lock.shield.fill" : "lock.open.fill",
-                                        isOn: quickCaptureGateEnabled
-                                    ) {
-                                        coordinator.audio.playUITap()
-                                        quickCaptureGateEnabled.toggle()
-                                    }
-                                } else if selectedVariant == .master {
-                                    HStack(spacing: 5) {
-                                        Image(systemName: "lock.shield.fill")
-                                            .font(.system(size: 12, weight: .bold))
-                                        Text("GATE REQUIRED")
-                                            .font(.system(size: 11, weight: .black, design: .rounded))
-                                    }
-                                    .foregroundStyle(RoyalTokens.softGold)
-                                    .padding(.horizontal, 12)
-                                    .frame(minHeight: 42)
-                                    .background(Color.black.opacity(0.28), in: Capsule())
-                                }
-
-                                if !teamUpEnabled && effectivePlayerCount >= 3 {
-                                    optionTogglePill(
-                                        title: "PODIUM 1-2-3",
-                                        icon: "trophy.fill",
-                                        isOn: continueForPodium
-                                    ) {
-                                        coordinator.audio.playUITap()
-                                        continueForPodium.toggle()
-                                    }
-                                }
-                            }
-
-                            // Turn Timer Selector Pill
-                            HStack(spacing: 8) {
-                                Text("TURN TIMER:")
-                                    .font(.system(size: 11, weight: .black, design: .rounded))
-                                    .foregroundStyle(.white.opacity(0.90))
-
-                                ForEach(TurnTimerOption.allCases) { opt in
-                                    Button {
-                                        coordinator.audio.playUITap()
-                                        turnTimer = opt
-                                    } label: {
-                                        Text(opt.label)
-                                            .font(.system(size: 12, weight: .black, design: .rounded))
-                                            .foregroundStyle(turnTimer == opt ? Color.black : .white)
-                                            .padding(.horizontal, 11)
-                                            .frame(minHeight: 34)
-                                            .background(
-                                                Capsule()
-                                                    .fill(turnTimer == opt ? RoyalTokens.burnishedGold : RoyalTokens.offlineInputFill)
-                                            )
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                        }
-                        .padding(.horizontal, 16)
-
-                        // MARK: - Iconic Glossy 3D Green & Gold START CTA
-                        Button {
-                            coordinator.audio.playUITap()
-                            launchMatch()
-                        } label: {
-                            ZStack(alignment: .topLeading) {
-                                Capsule()
-                                    .fill(
-                                        LinearGradient(
-                                            colors: [RoyalTokens.startButtonTop, RoyalTokens.startButtonBottom],
-                                            startPoint: .top,
-                                            endPoint: .bottom
-                                        )
-                                    )
-                                    .overlay(
-                                        Capsule()
-                                            .strokeBorder(
-                                                LinearGradient(
-                                                    colors: [
-                                                        Color(red: 1.0, green: 0.90, blue: 0.44),
-                                                        Color(red: 0.80, green: 0.56, blue: 0.14)
-                                                    ],
-                                                    startPoint: .top,
-                                                    endPoint: .bottom
-                                                ),
-                                                lineWidth: 3.5
-                                            )
-                                    )
-                                    .shadow(color: .black.opacity(0.42), radius: 4, x: 0, y: 4)
-
-                                Capsule()
-                                    .fill(Color.white.opacity(0.68))
-                                    .frame(width: 18, height: 7)
-                                    .rotationEffect(.degrees(-26))
-                                    .offset(x: 14, y: 10)
-
-                                Text("START")
-                                    .font(.system(size: 22, weight: .black, design: .rounded))
-                                    .foregroundStyle(.white)
-                                    .shadow(color: .black.opacity(0.55), radius: 1, x: 0, y: 2)
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            }
-                            .frame(width: 220, height: 58)
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.top, 2)
-                        .padding(.bottom, 28)
-                    }
-                }
-            }
-        }
-    }
-
-    // MARK: - Subcomponents
-
-    private var headerPlaque: some View {
-        ZStack(alignment: .topTrailing) {
-            Text(teamUpEnabled ? "TEAM UP 2v2" : (botIndices.isEmpty ? "PASS N PLAY" : "VS COMPUTER"))
-                .font(.system(size: 20, weight: .black, design: .rounded))
-                .foregroundStyle(.white)
-                .shadow(color: .black.opacity(0.35), radius: 1, x: 0, y: 1.5)
-                .frame(width: 244, height: 60)
-                .background(
-                    UnevenRoundedRectangle(
-                        topLeadingRadius: 0,
-                        bottomLeadingRadius: 16,
-                        bottomTrailingRadius: 16,
-                        topTrailingRadius: 0,
-                        style: .continuous
-                    )
-                    .fill(RoyalTokens.offlineHeaderPlaque)
-                )
-                .frame(maxWidth: .infinity)
-
-            Button {
+        ArcadeModalShell(
+            title: "\(playMode.title.uppercased())",
+            subtitle: "Choose Rule Medallion & Velvet Bet Table",
+            onClose: {
                 coordinator.audio.playUITap()
                 dismiss()
-            } label: {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    Color(red: 0.98, green: 0.36, blue: 0.20),
-                                    Color(red: 0.82, green: 0.18, blue: 0.10)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(Color(red: 0.98, green: 0.72, blue: 0.26), lineWidth: 1.5)
-                        )
-                        .shadow(color: .black.opacity(0.35), radius: 2, x: 0, y: 2)
+            }
+        ) {
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 16) {
+                    // 1. Glossy Rule Variant Medallions (Classic, Arrow, Blitz, Master, 8-Min)
+                    variantMedallionRow
 
-                    Image(systemName: "xmark")
-                        .font(.system(size: 18, weight: .black))
-                        .foregroundStyle(.white)
+                    // 2. Horizontal Velvet & Gold Tabletop Bet Card Carousel
+                    velvetBetCardCarousel
+
+                    // 3. Compact Match Options Card (Players, Master Joint Toggle, Undo, Timer)
+                    optionsVelvetPanel
+
+                    // 4. Giant 3D-Extruded Emerald PLAY CTA
+                    ArcadeButton3D(
+                        title: "PLAY \(variant.badgeLabel)",
+                        subtitle: "Prize Pool: \(selectedBetTier.prizePoolCoins(for: variant, playerCount: effectivePlayerCount).formatted()) Coins",
+                        iconSystemName: "play.fill",
+                        ramp: ArcadePalette.emeraldButton,
+                        height: 58,
+                        fontSize: 21
+                    ) {
+                        coordinator.audio.playUITap()
+                        launchConfiguredMatch()
+                    }
+                    .padding(.top, 4)
                 }
-                .frame(width: 44, height: 44)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 26)
             }
-            .buttonStyle(.plain)
-            .padding(.trailing, 14)
-            .padding(.top, 10)
-            .accessibilityLabel("Close Match Setup")
         }
     }
 
-    private var dynamicRuleSummary: String {
-        switch selectedVariant {
-        case .classic:
-            return "Classic Ludo Star • 4 tokens in Base • All 4 to Crown wins"
-        case .quick:
-            let gateText = quickCaptureGateEnabled ? "1 capture unlocks Home" : "Open Home entry"
-            return "1 token starts on Board • First 1 to Crown wins • \(gateText)"
-        case .arrow:
-            return "Arrow Shortcuts (+10 cross-arm glide) • All 4 to Crown wins"
-        case .master:
-            return "Twin Blockades • Mandatory Capture • Capture Gate Required"
-        }
+    private var effectivePlayerCount: Int {
+        playMode == .teamUp2v2 ? 4 : playerCount
     }
 
-    private func variationMedallion(_ variant: RuleVariant) -> some View {
-        let selected = (selectedVariant == variant)
-        return Button {
-            coordinator.audio.playUITap()
-            selectedVariant = variant
-        } label: {
-            VStack(spacing: 6) {
-                ZStack {
-                    Circle()
-                        .fill(Color(red: 0.21, green: 0.36, blue: 0.14))
-                        .frame(width: 68, height: 68)
-                        .overlay(
-                            Circle()
-                                .strokeBorder(
-                                    selected ? Color.white.opacity(0.90) : Color.white.opacity(0.18),
-                                    lineWidth: selected ? 2.2 : 1
-                                )
-                        )
+    // MARK: - Glossy Rule Variant Medallions (`lobby2` / `lobby3` gold+magenta active badges)
 
-                    Circle()
-                        .fill(
-                            LinearGradient(
-                                colors: selected
-                                    ? [Color(red: 1.0, green: 0.88, blue: 0.24), Color(red: 0.94, green: 0.54, blue: 0.08)]
-                                    : [Color(red: 0.65, green: 0.78, blue: 0.64), Color(red: 0.42, green: 0.56, blue: 0.43)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .frame(width: 54, height: 54)
-                        .shadow(color: .black.opacity(0.35), radius: 2, x: 0, y: 2)
+    private var variantMedallionRow: some View {
+        VStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(RuleVariant.allCases) { item in
+                        let selected = (variant == item)
+                        Button {
+                            coordinator.audio.playUITap()
+                            variant = item
+                            quickCaptureGate = item.defaultCaptureGateEnabled
+                        } label: {
+                            VStack(spacing: 5) {
+                                ZStack {
+                                    Circle()
+                                        .fill(
+                                            LinearGradient(
+                                                colors: selected
+                                                    ? [ArcadePalette.goldLight, ArcadePalette.goldBright, ArcadePalette.goldRich]
+                                                    : [Color(red: 0.44, green: 0.54, blue: 0.52), Color(red: 0.25, green: 0.34, blue: 0.33)],
+                                                startPoint: .top,
+                                                endPoint: .bottom
+                                            )
+                                        )
+                                        .frame(width: 56, height: 56)
+                                        .overlay(
+                                            Circle()
+                                                .strokeBorder(selected ? .white : Color.white.opacity(0.25), lineWidth: selected ? 2.4 : 1.2)
+                                        )
+                                        .shadow(color: selected ? ArcadePalette.goldBright.opacity(0.6) : .black.opacity(0.35), radius: 6, x: 0, y: 3)
 
-                    medallionIcon(for: variant, selected: selected)
+                                    Image(systemName: iconName(for: item))
+                                        .font(.system(size: 24, weight: .black))
+                                        .foregroundStyle(selected ? ArcadePalette.rubyButton.top : .white.opacity(0.8))
+                                        .shadow(color: .black.opacity(0.35), radius: 1, x: 0, y: 1)
+                                }
+
+                                Text(item.title.uppercased())
+                                    .font(ArcadeFont.extraBold(9.5))
+                                    .foregroundStyle(selected ? ArcadePalette.goldLight : .white.opacity(0.68))
+
+                                if item.stakeMultiplier > 1.0 {
+                                    Text(String(format: "%.1fx", item.stakeMultiplier))
+                                        .font(ArcadeFont.extraBold(8))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(ArcadePalette.rubyButton.top, in: Capsule())
+                                }
+                            }
+                            .frame(width: 66)
+                        }
+                        .buttonStyle(ArcadePressStyle())
+                    }
                 }
-
-                Text(variant.badgeLabel)
-                    .font(.system(size: 12, weight: .black, design: .rounded))
-                    .foregroundStyle(selected ? Color.white : Color(red: 0.13, green: 0.25, blue: 0.08))
-                    .shadow(color: selected ? .black.opacity(0.65) : .clear, radius: 1, x: 0, y: 1.5)
+                .padding(.horizontal, 2)
             }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(variant.title) variation\(selected ? ", selected" : "")")
-    }
 
-    @ViewBuilder
-    private func medallionIcon(for variant: RuleVariant, selected: Bool) -> some View {
-        let inactiveTint = Color(red: 0.24, green: 0.37, blue: 0.25)
-        switch variant {
-        case .classic:
-            Image(systemName: "star.fill")
-                .font(.system(size: 25, weight: .black))
-                .foregroundStyle(selected ? Color(red: 0.90, green: 0.12, blue: 0.50) : inactiveTint)
-        case .quick:
-            Image(systemName: "bolt.fill")
-                .font(.system(size: 24, weight: .black))
-                .foregroundStyle(selected ? Color(red: 0.86, green: 0.16, blue: 0.14) : inactiveTint)
-        case .arrow:
-            Image(systemName: "arrow.up.right.circle.fill")
-                .font(.system(size: 25, weight: .black))
-                .foregroundStyle(selected ? Color(red: 0.12, green: 0.46, blue: 0.88) : inactiveTint)
-        case .master:
-            Image(systemName: "shield.lefthalf.filled")
-                .font(.system(size: 24, weight: .black))
-                .foregroundStyle(selected ? Color(red: 0.68, green: 0.18, blue: 0.08) : inactiveTint)
+            Text(variant.subtitle)
+                .font(ArcadeFont.bold(11.5))
+                .foregroundStyle(ArcadePalette.goldLight)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(ArcadePalette.plumDeepest.opacity(0.65), in: Capsule())
         }
     }
 
-    private func playerCountCheckbox(count: Int, label: String) -> some View {
-        let checked = (effectivePlayerCount == count)
-        return Button {
-            coordinator.audio.playUITap()
-            if count != 4 {
-                teamUpEnabled = false
-            }
-            playerCount = count
-        } label: {
-            HStack(spacing: 6) {
-                Text(label)
-                    .font(.system(size: 16, weight: .heavy, design: .rounded))
-                    .foregroundStyle(.white)
-
-                ludoCheckboxBox(checked: checked)
-            }
-            .frame(minHeight: 44)
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func ludoCheckboxBox(checked: Bool) -> some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .fill(RoyalTokens.offlineCheckboxFill)
-                .frame(width: 26, height: 26)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .strokeBorder(Color(red: 0.94, green: 0.70, blue: 0.24), lineWidth: 1.5)
-                )
-
-            if checked {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 15, weight: .black))
-                    .foregroundStyle(Color(red: 0.22, green: 0.96, blue: 0.24))
-            }
+    private func iconName(for v: RuleVariant) -> String {
+        switch v {
+        case .classic:         return "star.fill"
+        case .quick:           return "hare.fill"
+        case .arrow:           return "arrow.up.right.circle.fill"
+        case .blitz:           return "bolt.fill"
+        case .master:          return "2.circle.fill"
+        case .timedTournament: return "timer"
         }
     }
 
-    private func optionTogglePill(title: String, icon: String, isOn: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: icon)
-                    .font(.system(size: 12, weight: .bold))
-                Text(title)
-                    .font(.system(size: 11, weight: .black, design: .rounded))
-            }
-            .foregroundStyle(isOn ? Color.black : .white)
-            .padding(.horizontal, 12)
-            .frame(minHeight: 42)
-            .background(
-                Capsule()
-                    .fill(isOn ? RoyalTokens.burnishedGold : RoyalTokens.offlineInputFill)
-            )
-            .overlay(
-                Capsule()
-                    .strokeBorder(isOn ? Color.white.opacity(0.65) : RoyalTokens.burnishedGold.opacity(0.35), lineWidth: 1.2)
-            )
-        }
-        .buttonStyle(.plain)
-    }
+    // MARK: - Velvet & Gold Bet Card Carousel (`mutb_bet_card_*`)
 
-    private func playerRow(rowIndex: Int, seat: Seat) -> some View {
-        let isBot = botIndices.contains(rowIndex)
-        return HStack(spacing: 10) {
-            Button {
-                if !teamUpEnabled && playerCount == 2 {
-                    coordinator.audio.playUITap()
-                    useAltDiagonalIn2P.toggle()
-                }
-            } label: {
-                LudoStarCrownTokenBadge(seat: seat, size: 38)
-                    .frame(width: 44, height: 44)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(seat.defaultName) color token")
+    private var velvetBetCardCarousel: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 12) {
+                ForEach(BetTableTier.allCases) { tier in
+                    let isSelected = (selectedBetTier == tier)
+                    let entry = tier.entryCoins(for: variant)
+                    let prize = tier.prizePoolCoins(for: variant, playerCount: effectivePlayerCount)
 
-            HStack {
-                TextField(
-                    "Player \(rowIndex + 1)",
-                    text: Binding(
-                        get: { playerNames[rowIndex] ?? "Player \(rowIndex + 1)" },
-                        set: { playerNames[rowIndex] = $0 }
-                    )
-                )
-                .font(.system(size: 15, weight: .bold, design: .rounded))
-                .foregroundStyle(.white)
-                .textInputAutocapitalization(.words)
-                .submitLabel(.done)
-
-                if rowIndex > 0 {
                     Button {
                         coordinator.audio.playUITap()
-                        if isBot {
-                            botIndices.remove(rowIndex)
-                        } else {
-                            botIndices.insert(rowIndex)
-                        }
+                        selectedBetTier = tier
                     } label: {
-                        Text(isBot ? "BOT" : "HUMAN")
-                            .font(.system(size: 10, weight: .black, design: .rounded))
-                            .foregroundStyle(isBot ? Color.black : .white.opacity(0.88))
-                            .padding(.horizontal, 9)
-                            .frame(minHeight: 30)
-                            .background(
-                                Capsule()
-                                    .fill(isBot ? RoyalTokens.burnishedGold : Color.white.opacity(0.16))
-                            )
+                        ArcadeVelvetCard(
+                            topColor: betCardColors(tier).0,
+                            bottomColor: betCardColors(tier).1,
+                            borderWidth: isSelected ? 3.2 : 1.6,
+                            cornerRadius: 22,
+                            shineEnabled: isSelected
+                        ) {
+                            VStack(spacing: 8) {
+                                HStack {
+                                    Text(tier.title)
+                                        .font(ArcadeFont.display(16))
+                                        .foregroundStyle(ArcadePalette.goldLight)
+                                        .shadow(color: .black.opacity(0.65), radius: 1, x: 0, y: 1.5)
+                                    Spacer()
+                                    Image(tier.chestDropTier.assetName)
+                                        .resizable()
+                                        .scaledToFit()
+                                        .frame(width: 30, height: 30)
+                                }
+
+                                HStack(spacing: 12) {
+                                    Image("arcade_coin_pile")
+                                        .resizable()
+                                        .scaledToFit()
+                                        .frame(width: 58, height: 58)
+
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text("WIN PRIZE")
+                                            .font(ArcadeFont.extraBold(9))
+                                            .foregroundStyle(.white.opacity(0.75))
+                                        Text("\(prize.formatted())")
+                                            .font(ArcadeFont.display(24))
+                                            .foregroundStyle(ArcadePalette.goldBright)
+                                            .shadow(color: .black.opacity(0.6), radius: 2, x: 0, y: 2)
+                                        Text("Entry: \(entry.formatted()) Coins")
+                                            .font(ArcadeFont.bold(10))
+                                            .foregroundStyle(.white.opacity(0.85))
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                            }
+                            .padding(14)
+                            .frame(width: 248)
+                        }
+                        .scaleEffect(isSelected ? 1.02 : 0.94)
+                        .opacity(isSelected ? 1.0 : 0.78)
                     }
-                    .buttonStyle(.plain)
-                } else {
-                    Text("YOU")
-                        .font(.system(size: 10, weight: .black, design: .rounded))
-                        .foregroundStyle(RoyalTokens.softGold)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Color.black.opacity(0.26), in: Capsule())
+                    .buttonStyle(ArcadePressStyle())
                 }
             }
-            .padding(.horizontal, 12)
-            .frame(height: 44)
-            .background(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(RoyalTokens.offlineInputFill)
-            )
+            .padding(.vertical, 6)
         }
     }
 
-    private func launchMatch() {
-        if let name0 = playerNames[0], !name0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            coordinator.profileStore.updateDisplayName(name0)
+    private func betCardColors(_ tier: BetTableTier) -> (Color, Color) {
+        switch tier {
+        case .trainee: return (Color(red: 0.25, green: 0.45, blue: 0.30), Color(red: 0.12, green: 0.24, blue: 0.16))
+        case .bronze:  return (Color(red: 0.56, green: 0.30, blue: 0.14), Color(red: 0.30, green: 0.14, blue: 0.06))
+        case .silver:  return (Color(red: 0.32, green: 0.40, blue: 0.54), Color(red: 0.16, green: 0.21, blue: 0.32))
+        case .gold:    return (Color(red: 0.68, green: 0.12, blue: 0.48), Color(red: 0.33, green: 0.05, blue: 0.34))
+        case .diamond: return (Color(red: 0.10, green: 0.46, blue: 0.76), Color(red: 0.05, green: 0.20, blue: 0.44))
+        case .crystal: return (Color(red: 0.48, green: 0.16, blue: 0.76), Color(red: 0.22, green: 0.06, blue: 0.42))
+        case .titan:   return (Color(red: 0.74, green: 0.14, blue: 0.22), Color(red: 0.32, green: 0.04, blue: 0.14))
         }
+    }
 
-        let seats = activeSeats.enumerated().map { idx, seat in
-            let isBot = botIndices.contains(idx)
-            let raw = (playerNames[idx] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let fallback = isBot ? "\(seat.defaultName) Bot" : (idx == 0 ? coordinator.profileStore.profile.displayName : "Player \(idx + 1)")
-            let finalName = (isBot && raw == "Player \(idx + 1)") ? fallback : (raw.isEmpty ? fallback : raw)
-            return PlayerSeatConfig(
-                seat: seat,
-                name: finalName,
-                controller: isBot ? .bot : .human
-            )
+    // MARK: - Compact Options Panel
+
+    private var optionsVelvetPanel: some View {
+        ArcadeVelvetCard(borderWidth: 1.6, cornerRadius: 18) {
+            VStack(spacing: 12) {
+                if playMode != .teamUp2v2 {
+                    HStack {
+                        Text("PLAYERS")
+                            .font(ArcadeFont.extraBold(11))
+                            .foregroundStyle(ArcadePalette.goldLight)
+                        Spacer()
+                        HStack(spacing: 6) {
+                            ForEach([2, 3, 4], id: \.self) { count in
+                                pillChoice(label: "\(count)P", selected: playerCount == count) {
+                                    playerCount = count
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HStack {
+                    Text("MODE")
+                        .font(ArcadeFont.extraBold(11))
+                        .foregroundStyle(ArcadePalette.goldLight)
+                    Spacer()
+                    HStack(spacing: 6) {
+                        pillChoice(label: "VS BOTS", selected: playMode == .vsBots) { playMode = .vsBots }
+                        pillChoice(label: "PASS & PLAY", selected: playMode == .passAndPlay) { playMode = .passAndPlay }
+                        pillChoice(label: "2v2", selected: playMode == .teamUp2v2) { playMode = .teamUp2v2 }
+                    }
+                }
+
+                if variant == .master {
+                    HStack {
+                        Text("MASTER RULE")
+                            .font(ArcadeFont.extraBold(11))
+                            .foregroundStyle(ArcadePalette.goldLight)
+                        Spacer()
+                        HStack(spacing: 6) {
+                            pillChoice(label: "JOINT (2/4/6)", selected: masterStyle == .jointTokenAuthentic) {
+                                masterStyle = .jointTokenAuthentic
+                            }
+                            pillChoice(label: "BLOCKADE", selected: masterStyle == .classicTwinBlockade) {
+                                masterStyle = .classicTwinBlockade
+                            }
+                        }
+                    }
+                }
+
+                HStack {
+                    Text("TURN TIMER")
+                        .font(ArcadeFont.extraBold(11))
+                        .foregroundStyle(ArcadePalette.goldLight)
+                    Spacer()
+                    HStack(spacing: 5) {
+                        ForEach(TurnTimerOption.allCases) { opt in
+                            pillChoice(label: opt.label, selected: turnTimer == opt) { turnTimer = opt }
+                        }
+                    }
+                }
+
+                Toggle(isOn: $undoEnabled) {
+                    Text("Enable Post-Roll Undo & High/Low Cards")
+                        .font(ArcadeFont.bold(12))
+                        .foregroundStyle(.white)
+                }
+                .tint(ArcadePalette.emeraldButton.top)
+            }
+            .padding(14)
         }
+    }
 
-        let resolvedMode: PlayMode
-        if teamUpEnabled {
-            resolvedMode = .teamUp2v2
-        } else if seats.contains(where: { $0.controller == .bot }) {
-            resolvedMode = .vsBots
-        } else {
-            resolvedMode = .passAndPlay
+    private func pillChoice(label: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button {
+            coordinator.audio.playUITap()
+            action()
+        } label: {
+            Text(label)
+                .font(ArcadeFont.extraBold(10))
+                .foregroundStyle(selected ? Color.black : .white)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(selected ? ArcadePalette.goldBright : ArcadePalette.plumDeepest, in: Capsule())
+                .overlay(Capsule().strokeBorder(ArcadePalette.goldBright.opacity(selected ? 1.0 : 0.4), lineWidth: 1.2))
         }
+        .buttonStyle(ArcadePressStyle())
+    }
 
-        let captureGate: Bool = switch selectedVariant {
-        case .master: true
-        case .quick: quickCaptureGateEnabled
-        case .classic, .arrow: false
-        }
-
-        let podiumActive = !teamUpEnabled && activeSeats.count >= 3 && continueForPodium
-
-        let config = MatchConfig(
-            playMode: resolvedMode,
-            variant: selectedVariant,
-            quickCaptureGateEnabled: captureGate,
-            continueForPodium: podiumActive,
+    private func launchConfiguredMatch() {
+        let profileName = coordinator.profileStore.profile.displayName
+        let config = MatchConfig.standard(
+            playMode: playMode,
+            variant: variant,
+            playerCount: effectivePlayerCount,
+            quickCaptureGateEnabled: quickCaptureGate,
+            masterBlockadeStyle: masterStyle,
             turnTimer: turnTimer,
-            seats: seats
+            undoEnabled: undoEnabled,
+            betTier: selectedBetTier,
+            customNames: [.red: profileName]
         )
         coordinator.startNewMatch(config: config)
-        dismiss()
     }
 }

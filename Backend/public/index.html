@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ludo Royale — Live Multiplayer & Clubs Portal</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Luckiest+Guy&family=Montserrat:wght@600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --plum-deep: #2b0833;
+      --plum-mid: #5e1555;
+      --plum-bright: #94216e;
+      --gold-light: #fff08f;
+      --gold-bright: #ffd433;
+      --emerald: #31c84a;
+      --emerald-lip: #0f681a;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: 'Montserrat', system-ui, sans-serif;
+      color: #fff;
+      background: radial-gradient(circle at 50% 15%, var(--plum-bright), var(--plum-mid) 45%, var(--plum-deep) 100%);
+      display: flex;
+      justify-content: center;
+      padding: 24px 16px;
+    }
+    .shell { width: 100%; max-width: 720px; display: flex; flex-direction: column; gap: 18px; }
+    .card {
+      background: linear-gradient(160deg, rgba(110, 26, 94, 0.92), rgba(43, 8, 51, 0.96));
+      border: 2.2px solid var(--gold-bright);
+      border-radius: 22px;
+      padding: 20px;
+      box-shadow: 0 12px 32px rgba(0,0,0,0.45);
+    }
+    h1, h2 { font-family: 'Luckiest Guy', cursive; letter-spacing: 1px; margin: 0 0 8px; color: var(--gold-light); text-shadow: 0 3px 0 rgba(0,0,0,0.6); }
+    h1 { font-size: 2.3rem; }
+    .btn {
+      font-family: 'Luckiest Guy', cursive;
+      font-size: 1.05rem;
+      letter-spacing: 0.8px;
+      color: #fff;
+      background: linear-gradient(180deg, var(--emerald), #1a8f2e);
+      border: 2px solid #9df79a;
+      border-radius: 14px;
+      padding: 12px 20px;
+      cursor: pointer;
+      box-shadow: 0 4px 0 var(--emerald-lip);
+    }
+    .btn:active { transform: translateY(2px); }
+    .btn-gold {
+      color: #361602;
+      background: linear-gradient(180deg, #ffe657, #f2a817);
+      border-color: #fff7b8;
+      box-shadow: 0 4px 0 #945203;
+    }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    input {
+      background: rgba(24, 4, 30, 0.88);
+      border: 1.5px solid var(--gold-bright);
+      color: #fff;
+      border-radius: 12px;
+      padding: 11px 14px;
+      font-family: 'Montserrat', sans-serif;
+      font-weight: 700;
+      flex: 1;
+      min-width: 180px;
+    }
+    .pill {
+      display: inline-block;
+      background: rgba(0,0,0,0.4);
+      border: 1px solid rgba(255,212,51,0.55);
+      border-radius: 999px;
+      padding: 5px 12px;
+      font-size: 0.8rem;
+      font-weight: 700;
+      color: var(--gold-light);
+    }
+    .list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+    .item {
+      display: flex; justify-content: space-between; align-items: center;
+      background: rgba(26, 4, 32, 0.72); border-radius: 12px; padding: 10px 14px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+    }
+    #status { font-weight: 700; color: var(--gold-light); min-height: 22px; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <div class="card">
+      <h1>LUDO ROYALE LIVE</h1>
+      <p style="margin:0 0 14px;opacity:0.9">Companion Portal for iOS Online Matchmaking, 7-Digit Private Rooms, Clubs, Ludo Twist &amp; Global Leaderboards.</p>
+      <div class="row">
+        <button id="signInBtn" class="btn btn-gold">SIGN IN WITH GOOGLE</button>
+        <button id="signOutBtn" class="btn" style="display:none;background:#c41c4a;border-color:#ff8ea8;box-shadow:0 4px 0 #6e0824">SIGN OUT</button>
+        <span id="userPill" class="pill">Offline Guest Viewer</span>
+      </div>
+      <div id="status" style="margin-top:10px"></div>
+    </div>
+
+    <div class="card">
+      <h2>7-DIGIT PRIVATE ROOMS</h2>
+      <div class="row">
+        <button id="createRoomBtn" class="btn">CREATE 7-DIGIT ROOM</button>
+        <input id="joinCodeInput" placeholder="Enter 7-digit code" maxlength="7" />
+        <button id="joinRoomBtn" class="btn btn-gold">JOIN</button>
+      </div>
+      <div id="roomDisplay" style="margin-top:12px;font-weight:800;color:#fff08f"></div>
+    </div>
+
+    <div class="card">
+      <h2>ROYAL CLUBS &amp; LUDO TWIST VOTE</h2>
+      <div class="row" id="twistVotesRow">
+        <button class="btn btn-gold" data-face="4">SEND 4</button>
+        <button class="btn btn-gold" data-face="5">SEND 5</button>
+        <button class="btn btn-gold" data-face="6">SEND 6</button>
+      </div>
+      <div id="twistSummary" class="pill" style="margin-top:10px">Loading Club Twist tallies...</div>
+    </div>
+
+    <div class="card">
+      <h2>GLOBAL LEADERBOARD</h2>
+      <div id="leaderboardList" class="list">Loading...</div>
+    </div>
+  </div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

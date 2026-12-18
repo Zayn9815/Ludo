@@ -516,6 +516,168 @@ def synth_royal_ambient_loop() -> tuple[list[float], list[float]]:
     return left, right
 
 
+def _bell_tone(freqs: list[tuple[float, float, float]], duration: float, decay: float = 7.5) -> list[float]:
+    n = int(SAMPLE_RATE * duration)
+    out = [0.0] * n
+    for i in range(n):
+        t = i / SAMPLE_RATE
+        s = 0.0
+        for start_t, freq, amp in freqs:
+            dt = t - start_t
+            if dt < 0.0:
+                continue
+            env = min(1.0, dt / 0.004) * math.exp(-decay * dt)
+            s += amp * (
+                math.sin(2.0 * math.pi * freq * dt)
+                + 0.32 * math.sin(2.0 * math.pi * freq * 2.0 * dt) * math.exp(-5.0 * dt)
+                + 0.14 * math.sin(2.0 * math.pi * freq * 3.0 * dt) * math.exp(-9.0 * dt)
+            ) * env
+        out[i] = s
+    return out
+
+
+def synth_my_turn() -> list[float]:
+    return _bell_tone([(0.0, 587.33, 0.55), (0.065, 880.00, 0.72)], 0.34, decay=9.5)
+
+
+def synth_opp_turn() -> list[float]:
+    return _bell_tone([(0.0, 392.00, 0.45), (0.055, 329.63, 0.38)], 0.24, decay=13.0)
+
+
+def synth_dice_pop() -> list[float]:
+    n = int(SAMPLE_RATE * 0.14)
+    out = [0.0] * n
+    for i in range(n):
+        t = i / SAMPLE_RATE
+        freq = 320.0 + 480.0 * (1.0 - math.exp(-38.0 * t))
+        env = min(1.0, t / 0.003) * math.exp(-26.0 * t)
+        out[i] = math.sin(2.0 * math.pi * freq * t) * env
+    return out
+
+
+def synth_six_burst() -> list[float]:
+    return _bell_tone(
+        [(0.0, 523.25, 0.50), (0.055, 659.25, 0.55), (0.11, 783.99, 0.65), (0.165, 1046.50, 0.80)],
+        0.65,
+        decay=5.2,
+    )
+
+
+def synth_extra_roll() -> list[float]:
+    return _bell_tone([(0.0, 659.25, 0.48), (0.06, 880.00, 0.56), (0.12, 1318.51, 0.70)], 0.44, decay=7.5)
+
+
+def synth_last_sec() -> list[float]:
+    n = int(SAMPLE_RATE * 0.11)
+    out = [0.0] * n
+    for i in range(n):
+        t = i / SAMPLE_RATE
+        env = min(1.0, t / 0.0015) * math.exp(-42.0 * t)
+        out[i] = (0.75 * math.sin(2.0 * math.pi * 1380.0 * t) + 0.35 * math.sin(2.0 * math.pi * 2760.0 * t)) * env
+    return out
+
+
+def synth_undo_whoosh() -> list[float]:
+    n = int(SAMPLE_RATE * 0.32)
+    rng = random.Random(404)
+    noise = [rng.uniform(-1.0, 1.0) for _ in range(n)]
+    filtered = biquad_bandpass(noise, 1100.0, q=1.4)
+    out = [0.0] * n
+    for i in range(n):
+        t = i / SAMPLE_RATE
+        u = t / 0.32
+        env = math.sin(math.pi * u) ** 1.3
+        sweep_freq = 760.0 - 440.0 * u
+        out[i] = (0.45 * filtered[i] + 0.40 * math.sin(2.0 * math.pi * sweep_freq * t)) * env
+    return out
+
+
+def synth_defeat_cue() -> list[float]:
+    return _bell_tone(
+        [(0.0, 440.00, 0.55), (0.20, 392.00, 0.55), (0.40, 349.23, 0.58), (0.62, 293.66, 0.70)],
+        1.25,
+        decay=3.6,
+    )
+
+
+def synth_coin_collect() -> list[float]:
+    return _bell_tone([(0.0, 1318.51, 0.55), (0.045, 1975.53, 0.72)], 0.28, decay=11.0)
+
+
+def synth_coin_flow() -> list[float]:
+    return _bell_tone([(0.0, 1567.98, 0.50), (0.035, 2093.00, 0.62)], 0.16, decay=18.0)
+
+
+def synth_coin_end_ting() -> list[float]:
+    return _bell_tone([(0.0, 1760.00, 0.52), (0.04, 2637.02, 0.75)], 0.42, decay=7.5)
+
+
+def synth_level_up() -> list[float]:
+    return _bell_tone(
+        [
+            (0.0, 523.25, 0.50),
+            (0.08, 659.25, 0.55),
+            (0.16, 783.99, 0.62),
+            (0.24, 1046.50, 0.72),
+            (0.36, 1318.51, 0.82),
+        ],
+        0.95,
+        decay=4.2,
+    )
+
+
+def synth_chest_drop() -> list[float]:
+    n = int(SAMPLE_RATE * 0.36)
+    rng = random.Random(707)
+    raw = [rng.uniform(-1.0, 1.0) * math.exp(-32.0 * (i / SAMPLE_RATE)) for i in range(n)]
+    thud = biquad_bandpass(raw, 180.0, q=1.5)
+    out = [0.0] * n
+    for i in range(n):
+        t = i / SAMPLE_RATE
+        f = 140.0 * math.exp(-4.5 * t) + 55.0
+        out[i] = (0.65 * math.sin(2.0 * math.pi * f * t) * math.exp(-9.0 * t) + 0.55 * thud[i])
+    return out
+
+
+def synth_chest_open() -> list[float]:
+    return _bell_tone(
+        [
+            (0.0, 440.00, 0.45),
+            (0.07, 554.37, 0.52),
+            (0.14, 659.25, 0.60),
+            (0.22, 880.00, 0.74),
+            (0.31, 1108.73, 0.80),
+            (0.40, 1318.51, 0.85),
+        ],
+        1.05,
+        decay=3.8,
+    )
+
+
+def synth_firework() -> tuple[list[float], list[float]]:
+    n = int(SAMPLE_RATE * 0.95)
+    rng = random.Random(909)
+    left = [0.0] * n
+    right = [0.0] * n
+    burst_raw = [rng.uniform(-1.0, 1.0) for _ in range(n)]
+    crackle = biquad_bandpass(burst_raw, 2800.0, q=1.2)
+    boom = biquad_bandpass(burst_raw, 160.0, q=1.4)
+    for i in range(n):
+        t = i / SAMPLE_RATE
+        if t < 0.24:
+            u = t / 0.24
+            whistle = 0.28 * math.sin(2.0 * math.pi * (520.0 + 1600.0 * u) * t) * (1.0 - 0.3 * u)
+            left[i] += whistle
+            right[i] += whistle
+        else:
+            bt = t - 0.24
+            env_boom = math.exp(-8.0 * bt)
+            env_crackle = math.exp(-4.2 * bt) * (0.55 + 0.45 * math.sin(2.0 * math.pi * 24.0 * bt))
+            left[i] += 0.85 * boom[i] * env_boom + 0.55 * crackle[i] * env_crackle
+            right[i] += 0.85 * boom[i] * env_boom + 0.55 * crackle[(i + 73) % n] * env_crackle
+    return left, right
+
+
 def main() -> None:
     AUDIO_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -546,6 +708,24 @@ def main() -> None:
     write_wav_dual_mono(AUDIO_DIR / "victory_fanfare.wav", synth_victory_fanfare(), target_peak=0.90)
     write_wav_dual_mono(AUDIO_DIR / "ui_tap.wav", synth_ui_tap(), target_peak=0.62)
 
+    # Phase 3 Expanded Arcade SoundBank (15 new 48 kHz stereo cues)
+    write_wav_dual_mono(AUDIO_DIR / "my_turn.wav", synth_my_turn(), target_peak=0.72)
+    write_wav_dual_mono(AUDIO_DIR / "opp_turn.wav", synth_opp_turn(), target_peak=0.52)
+    write_wav_dual_mono(AUDIO_DIR / "dice_pop.wav", synth_dice_pop(), target_peak=0.74)
+    write_wav_dual_mono(AUDIO_DIR / "six_burst.wav", synth_six_burst(), target_peak=0.86)
+    write_wav_dual_mono(AUDIO_DIR / "extra_roll.wav", synth_extra_roll(), target_peak=0.82)
+    write_wav_dual_mono(AUDIO_DIR / "last_sec.wav", synth_last_sec(), target_peak=0.76)
+    write_wav_dual_mono(AUDIO_DIR / "undo_whoosh.wav", synth_undo_whoosh(), target_peak=0.78)
+    write_wav_dual_mono(AUDIO_DIR / "defeat_cue.wav", synth_defeat_cue(), target_peak=0.84)
+    write_wav_dual_mono(AUDIO_DIR / "coin_collect.wav", synth_coin_collect(), target_peak=0.78)
+    write_wav_dual_mono(AUDIO_DIR / "coin_flow.wav", synth_coin_flow(), target_peak=0.68)
+    write_wav_dual_mono(AUDIO_DIR / "coin_end_ting.wav", synth_coin_end_ting(), target_peak=0.82)
+    write_wav_dual_mono(AUDIO_DIR / "level_up.wav", synth_level_up(), target_peak=0.88)
+    write_wav_dual_mono(AUDIO_DIR / "chest_drop.wav", synth_chest_drop(), target_peak=0.86)
+    write_wav_dual_mono(AUDIO_DIR / "chest_open.wav", synth_chest_open(), target_peak=0.90)
+    fw_l, fw_r = synth_firework()
+    write_wav_stereo(AUDIO_DIR / "firework.wav", fw_l, fw_r, target_peak=0.88)
+
     left, right = synth_royal_ambient_loop()
     temp_music_wav = AUDIO_DIR / "music_royal_ambient.wav"
     write_wav_stereo(temp_music_wav, left, right, sample_rate=24_000, target_peak=None)
@@ -560,9 +740,9 @@ def main() -> None:
             stderr=subprocess.DEVNULL,
         )
         temp_music_wav.unlink()
-        print(f"✓ Synthesized physical 48 kHz 2-ch SFX + -22 dBFS AAC ambient loop ({m4a_out.stat().st_size // 1024} KB)")
+        print(f"✓ Synthesized 44 physical 48 kHz 2-ch SFX + -22 dBFS AAC ambient loop ({m4a_out.stat().st_size // 1024} KB)")
     else:
-        print(f"✓ Synthesized physical 48 kHz 2-ch SFX + -22 dBFS 24 kHz ambient loop ({temp_music_wav.stat().st_size // 1024} KB)")
+        print(f"✓ Synthesized 44 physical 48 kHz 2-ch SFX + -22 dBFS 24 kHz ambient loop ({temp_music_wav.stat().st_size // 1024} KB)")
 
 
 if __name__ == "__main__":

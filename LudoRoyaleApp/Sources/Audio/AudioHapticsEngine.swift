@@ -77,7 +77,10 @@ final class AudioHapticsEngine {
             "pawn_hop", "pawn_hop_0", "pawn_hop_1", "pawn_hop_2", "pawn_hop_3", "pawn_hop_4", "pawn_hop_5", "pawn_hop_6",
             "arrow_slide", "emote_pop",
             "blockade_clink", "capture_impact", "capture_zip_tick", "safe_star_chime",
-            "triple_six_fizzle", "blocked_shake", "home_fanfare", "victory_fanfare", "ui_tap"
+            "triple_six_fizzle", "blocked_shake", "home_fanfare", "victory_fanfare", "ui_tap",
+            "my_turn", "opp_turn", "dice_pop", "six_burst", "extra_roll",
+            "last_sec", "undo_whoosh", "defeat_cue", "coin_collect", "coin_flow",
+            "coin_end_ting", "level_up", "chest_drop", "chest_open", "firework"
         ]
 
         guard let targetFormat = canonicalFormat else {
@@ -431,6 +434,79 @@ final class AudioHapticsEngine {
 
     func playUITap() {
         playBuffer("ui_tap", volume: 0.45)
+    }
+
+    func playMyTurn() {
+        playBuffer("my_turn", volume: 0.65)
+        playTransientHaptic(intensity: 0.28, sharpness: 0.60)
+    }
+
+    func playOppTurn() {
+        playBuffer("opp_turn", volume: 0.42)
+    }
+
+    func playDicePop(isSix: Bool) {
+        if isSix {
+            playBuffer("six_burst", volume: 0.88)
+            playTransientHaptic(intensity: 0.78, sharpness: 0.82)
+        } else {
+            playBuffer("dice_pop", volume: 0.70)
+            playTransientHaptic(intensity: 0.32, sharpness: 0.55)
+        }
+    }
+
+    func playExtraRoll() {
+        playBuffer("extra_roll", volume: 0.82)
+        playTransientHaptic(intensity: 0.62, sharpness: 0.78)
+    }
+
+    func playLastSecondTick() {
+        playBuffer("last_sec", volume: 0.74)
+        playTransientHaptic(intensity: 0.38, sharpness: 0.85)
+    }
+
+    func playUndoWhoosh() {
+        playBuffer("undo_whoosh", volume: 0.78)
+        playTransientHaptic(intensity: 0.48, sharpness: 0.45)
+    }
+
+    func playDefeatCue() {
+        playBuffer("defeat_cue", volume: 0.86)
+        playTransientHaptic(intensity: 0.55, sharpness: 0.22)
+    }
+
+    func playCoinCollect() {
+        playBuffer("coin_collect", volume: 0.75)
+        playTransientHaptic(intensity: 0.35, sharpness: 0.75)
+    }
+
+    func playCoinFlow() {
+        playBuffer("coin_flow", volume: 0.58)
+    }
+
+    func playCoinEndTing() {
+        playBuffer("coin_end_ting", volume: 0.80)
+        playTransientHaptic(intensity: 0.50, sharpness: 0.85)
+    }
+
+    func playLevelUp() {
+        playBuffer("level_up", volume: 0.92)
+        playTransientHaptic(intensity: 0.88, sharpness: 0.82)
+    }
+
+    func playChestDrop() {
+        playBuffer("chest_drop", volume: 0.85)
+        playTransientHaptic(intensity: 0.72, sharpness: 0.45)
+    }
+
+    func playChestOpen() {
+        playBuffer("chest_open", volume: 0.94)
+        playTransientHaptic(intensity: 0.92, sharpness: 0.80)
+    }
+
+    func playFirework() {
+        playBuffer("firework", volume: 0.85)
+        playTransientHaptic(intensity: 0.75, sharpness: 0.70)
     }
 
     func playCalibrationTestPulse() {

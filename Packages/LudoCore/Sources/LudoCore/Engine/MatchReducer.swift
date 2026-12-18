@@ -42,13 +42,11 @@ public struct MoveTransitionResult: Sendable, Equatable {
     }
 }
 
-/// Pure state reducer applying stacked-6 rolls, multi-die selection, pawn moves, bonus rolls, and podium completion onto `MatchState`.
+/// Pure deterministic state reducer supporting stacked-6 dice queues, Arrow extra rolls,
+/// Master Authentic Joint Tokens, 2v2 Duo Dash streaks, post-roll Undo / Special Undo (High/Low),
+/// non-kicking 3-heart Turn-Miss handling (via `ModerationPolicy`), and 8-Minute Timed finalization.
 public enum MatchReducer {
-    /// Applies a locked dice roll (`1...6`) to `state`:
-    /// - Rolling `6` appends `6` to `pendingRolls`, increments `consecutiveSixesCount`, and stays in `.awaitingRoll` before moving any token.
-    /// - Rolling `[6, 6, 6]` triggers `.tripleSixForfeit`, clears `pendingRolls` & `earnedBonusRolls`, and passes the turn with zero premature moves.
-    /// - Rolling `1...5` keeps ALL dice in `pendingRolls` unpruned whenever at least 1 queued die has a legal move on the current board,
-    ///   transitions to `.awaitingMove`, and sets `selectedRollIndex` to the first playable die.
+
     public static func applyRoll(
         _ roll: Int,
         to state: MatchState,
@@ -66,6 +64,16 @@ public enum MatchReducer {
             )
         }
 
+        // Save pre-roll snapshot for optional post-roll Undo / Special Undo
+        next.lastRollUndoSnapshot = UndoRollSnapshot(
+            seat: state.activeSeat,
+            previousPendingRolls: state.pendingRolls,
+            previousSelectedRollIndex: state.selectedRollIndex,
+            previousConsecutiveSixes: state.consecutiveSixesCount,
+            previousEarnedBonusRolls: state.earnedBonusRolls,
+            rolledFace: roll
+        )
+
         next.pendingRolls.append(roll)
 
         if roll == 6 {
@@ -77,6 +85,7 @@ public enum MatchReducer {
                 next.consecutiveSixesCount = 0
                 next.earnedBonusRolls = 0
                 next.turnPhase = .awaitingRoll
+                next.lastRollUndoSnapshot = nil
                 next.activeSeat = next.nextTurnSeat(after: state.activeSeat)
                 next.turnNumber += 1
                 return RollTransitionResult(
@@ -87,6 +96,10 @@ public enum MatchReducer {
                 )
             } else {
                 next.turnPhase = .awaitingRoll
+                if next.config.playMode == .teamUp2v2 {
+                    let team = state.activeSeat.teamIndex
+                    next.duoDashStreakByTeam[team] = min(4, (next.duoDashStreakByTeam[team] ?? 0) + 1)
+                }
                 return RollTransitionResult(
                     roll: roll,
                     evaluation: .bonusRollQueued(queuedRolls: next.pendingRolls),
@@ -96,8 +109,6 @@ public enum MatchReducer {
             }
         }
 
-        // Non-6 roll: check if ANY die in `next.pendingRolls` is currently playable.
-        // CRITICAL: Never prune unplayable dice here if >= 1 die is playable (e.g. `[6, 4]` from `.base`: `4` becomes legal after `6` exits!).
         let playableIndices = RuleEngine.playableRollIndices(in: next)
         if let firstPlayableIndex = playableIndices.first {
             next.selectedRollIndex = firstPlayableIndex
@@ -115,10 +126,10 @@ public enum MatchReducer {
                 turnPassedImmediately: false
             )
         } else {
-            // Zero dice in `pendingRolls` are playable on the current board.
             next.pendingRolls = []
             next.selectedRollIndex = 0
             next.consecutiveSixesCount = 0
+            next.lastRollUndoSnapshot = nil
 
             let controlledSeat = next.controlledSeatForCurrentTurn()
             if next.earnedBonusRolls > 0 && !next.isSeatCompleted(controlledSeat) {
@@ -145,7 +156,80 @@ public enum MatchReducer {
         }
     }
 
-    /// Switches `selectedRollIndex` when the player taps a queued die chip in `pendingRolls`.
+    /// Rewinds the immediately preceding roll using `lastRollUndoSnapshot` and applies a freshly rolled `replacementRoll`
+    /// clamped cleanly to `kind.rollRange` (Normal `1...6`, High `4...6`, Low `1...3`).
+    public static func applyUndoRoll(
+        kind: UndoRollKind,
+        replacementRoll: Int,
+        to state: MatchState,
+        timestamp: Date = Date()
+    ) -> RollTransitionResult? {
+        guard state.config.undoEnabled,
+              state.turnPhase != .matchFinished,
+              let snapshot = state.lastRollUndoSnapshot,
+              snapshot.seat == state.activeSeat else { return nil }
+
+        let clampedRoll = max(kind.rollRange.lowerBound, min(kind.rollRange.upperBound, replacementRoll))
+        var rolledBack = state
+        rolledBack.pendingRolls = snapshot.previousPendingRolls
+        rolledBack.selectedRollIndex = snapshot.previousSelectedRollIndex
+        rolledBack.consecutiveSixesCount = snapshot.previousConsecutiveSixes
+        rolledBack.earnedBonusRolls = snapshot.previousEarnedBonusRolls
+        rolledBack.turnPhase = .awaitingRoll
+        rolledBack.undoUsedThisMatchBySeat[state.activeSeat, default: 0] += 1
+        rolledBack.undoMeterProgressBySeat[state.activeSeat, default: 0] += 1
+
+        var result = applyRoll(clampedRoll, to: rolledBack, timestamp: timestamp)
+        // Prevent chaining infinite undos on the exact same dice roll
+        var finalState = result.updatedState
+        finalState.lastRollUndoSnapshot = nil
+        result = RollTransitionResult(
+            roll: result.roll,
+            evaluation: result.evaluation,
+            updatedState: finalState,
+            turnPassedImmediately: result.turnPassedImmediately
+        )
+        return result
+    }
+
+    /// Records a missed-turn timeout using `ModerationPolicy` (v1: increments visual heart loss up to 3 and
+    /// activates gentle non-kicking Auto-Play; NEVER forfeits or kicks in v1).
+    public static func recordTurnTimeout(
+        for seat: Seat,
+        policy: any ModerationPolicy = PermissiveTestingModerationPolicy(),
+        in state: MatchState
+    ) -> (updatedState: MatchState, action: TimeoutAction) {
+        var next = state
+        let misses = min(policy.maxVisualMissedHearts, (next.missedTurnsBySeat[seat] ?? 0) + 1)
+        next.missedTurnsBySeat[seat] = misses
+        let action = policy.actionOnTurnMiss(consecutiveMisses: misses, isOnline: state.config.playMode.isOnline)
+        if action == .enableGentleAutoPlay {
+            next.autoPlaySeats.insert(seat)
+        }
+        return (next, action)
+    }
+
+    public static func clearAutoPlayAndResetMisses(for seat: Seat, in state: MatchState) -> MatchState {
+        var next = state
+        next.autoPlaySeats.remove(seat)
+        return next
+    }
+
+    public static func finalizeTimedTournament(state: MatchState, timestamp: Date = Date()) -> MatchState {
+        guard state.turnPhase != .matchFinished else { return state }
+        var next = state
+        next.updatedAt = timestamp
+        next.winner = RuleEngine.resolveTimedTournamentWinner(in: next)
+        next.pendingRolls = []
+        next.selectedRollIndex = 0
+        next.earnedBonusRolls = 0
+        next.consecutiveSixesCount = 0
+        next.lastRollUndoSnapshot = nil
+        next.remainingMatchClockSeconds = 0
+        next.turnPhase = .matchFinished
+        return next
+    }
+
     public static func selectPendingRoll(at index: Int, in state: MatchState) -> MatchState {
         guard state.turnPhase == .awaitingMove, state.pendingRolls.indices.contains(index) else {
             return state
@@ -155,9 +239,6 @@ public enum MatchReducer {
         return next
     }
 
-    /// Applies a validated `LegalMove` to `state`, spending the matched die from `pendingRolls`,
-    /// pruning dead remainder dice on the updated board, banking bonus rolls on Capture / Home (`56`),
-    /// and checking win / 3P-4P podium termination.
     public static func applyMove(
         _ move: LegalMove,
         consumedRollIndex: Int? = nil,
@@ -166,6 +247,7 @@ public enum MatchReducer {
     ) -> MoveTransitionResult {
         var next = state
         next.updatedAt = timestamp
+        next.lastRollUndoSnapshot = nil
 
         // 1. Spend the consumed die from `pendingRolls`
         var resolvedIndex: Int?
@@ -189,16 +271,52 @@ public enum MatchReducer {
 
         var capturedPaths: [Int: [PawnLocation]] = [:]
 
-        // 2. Move active pawn
+        // 2. Move active pawn (and its Master Joint Partner if this is a Joint Token move)
         if let idx = next.pawns.firstIndex(where: { $0.id == move.pawnId }) {
             next.pawns[idx].location = move.toLocation
+            if move.splitsBlockade {
+                next.pawns[idx].jointPartnerId = nil
+            }
+        }
+        if let partnerId = move.jointPartnerPawnId,
+           let pIdx = next.pawns.firstIndex(where: { $0.id == partnerId }) {
+            next.pawns[pIdx].location = move.toLocation
+            if move.splitsBlockade {
+                next.pawns[pIdx].jointPartnerId = nil
+            } else {
+                // Ensure bidirectional joint link stays intact
+                next.pawns[pIdx].jointPartnerId = move.pawnId
+                if let idx = next.pawns.firstIndex(where: { $0.id == move.pawnId }) {
+                    next.pawns[idx].jointPartnerId = partnerId
+                }
+            }
         }
 
-        // 3. Send captured enemy pawns back to base
+        // Form new Master Authentic Joint Token if landing on a single same-seat pawn on a non-safe outer square
+        if next.config.usesAuthenticJointTokens,
+           move.formsBlockade,
+           move.jointPartnerPawnId == nil,
+           let destGlobal = BoardMath.globalTrackIndex(for: move.seat, location: move.toLocation),
+           !BoardMath.isSafeGlobalIndex(destGlobal),
+           let moverIdx = next.pawns.firstIndex(where: { $0.id == move.pawnId }),
+           let buddyIdx = next.pawns.firstIndex(where: {
+               $0.id != move.pawnId && $0.seat == move.seat && $0.globalTrackIndex == destGlobal && $0.jointPartnerId == nil
+           }) {
+            let buddyId = next.pawns[buddyIdx].id
+            next.pawns[moverIdx].jointPartnerId = buddyId
+            next.pawns[buddyIdx].jointPartnerId = move.pawnId
+        }
+
+        // 3. Send captured enemy pawns back to base (clearing any joint partner links cleanly)
         for capturedId in move.capturedPawnIds {
             if let idx = next.pawns.firstIndex(where: { $0.id == capturedId }) {
                 let previousLocation = next.pawns[idx].location
                 capturedPaths[capturedId] = RuleEngine.backwardCaptureZipPath(from: previousLocation)
+                if let exPartner = next.pawns[idx].jointPartnerId,
+                   let exIdx = next.pawns.firstIndex(where: { $0.id == exPartner }) {
+                    next.pawns[exIdx].jointPartnerId = nil
+                }
+                next.pawns[idx].jointPartnerId = nil
                 next.pawns[idx].location = .base
             }
         }
@@ -206,13 +324,26 @@ public enum MatchReducer {
         if move.isCapture {
             next.capturesBySeat[state.activeSeat, default: 0] += move.capturedPawnIds.count
             next.earnedBonusRolls += 1
+            if next.config.playMode == .teamUp2v2 {
+                let team = state.activeSeat.teamIndex
+                next.duoDashStreakByTeam[team] = min(4, (next.duoDashStreakByTeam[team] ?? 0) + 1)
+            }
+        }
+
+        // Arrow & Blitz slide grants an authentic extra dice roll (`eventExtraDiceRoll`)!
+        if move.grantsArrowBonusRoll {
+            next.earnedBonusRolls += 1
         }
 
         if move.reachesHome {
             next.earnedBonusRolls += 1
+            if next.config.playMode == .teamUp2v2 {
+                let team = state.activeSeat.teamIndex
+                next.duoDashStreakByTeam[team] = min(4, (next.duoDashStreakByTeam[team] ?? 0) + 1)
+            }
         }
 
-        // 4. Track newly finished seat & evaluate match completion / 3P-4P podium completion
+        // 4. Track newly finished seat & evaluate match completion
         let movedSeat = move.seat
         if next.isSeatCompleted(movedSeat), !next.finishedSeatsOrder.contains(movedSeat) {
             next.finishedSeatsOrder.append(movedSeat)
@@ -236,7 +367,6 @@ public enum MatchReducer {
             )
         }
 
-        // If `activeSeat` just finished in a 3P/4P `continueForPodium` match while 2+ players remain, pass turn cleanly.
         if next.config.playMode != .teamUp2v2 && next.isSeatCompleted(state.activeSeat) {
             let discarded = next.pendingRolls
             next.pendingRolls = []
@@ -257,7 +387,7 @@ public enum MatchReducer {
             )
         }
 
-        // 5. Re-evaluate remaining `pendingRolls` on the updated board and prune dead dice with zero legal moves.
+        // 5. Re-evaluate remaining `pendingRolls` on the updated board and prune dead remainder dice
         let nextControlled = next.controlledSeatForCurrentTurn()
         var survivingRolls: [Int] = []
         var discardedRolls: [Int] = []
@@ -284,7 +414,7 @@ public enum MatchReducer {
             )
         }
 
-        // 6. `pendingRolls` is now empty: consume earned bonus roll (from capture or Home 56) if banked, else advance turn.
+        // 6. Consume earned bonus roll (Capture / Arrow / Home 56) if banked, else advance turn
         next.selectedRollIndex = 0
         if next.earnedBonusRolls > 0 {
             next.earnedBonusRolls -= 1
@@ -326,7 +456,6 @@ public enum MatchReducer {
         } else {
             let activeSeats = state.config.activeSeats
             if state.config.continueForPodium && activeSeats.count >= 3 {
-                // End match immediately once `activeSeats.count - 1` seats finish, auto-assigning the remaining seat last place.
                 if state.finishedSeatsOrder.count >= (activeSeats.count - 1) {
                     for seat in activeSeats where !state.finishedSeatsOrder.contains(seat) {
                         state.finishedSeatsOrder.append(seat)

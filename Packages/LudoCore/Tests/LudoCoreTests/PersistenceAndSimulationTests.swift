@@ -38,7 +38,7 @@ final class PersistenceAndSimulationTests: XCTestCase {
         let loaded = try MatchPersistence.loadMatch(from: tempURL)
 
         XCTAssertNotNil(loaded)
-        XCTAssertEqual(loaded?.schemaVersion, 2)
+        XCTAssertEqual(loaded?.schemaVersion, MatchState.currentSchemaVersion)
         XCTAssertEqual(loaded?.matchId, state.matchId)
         XCTAssertEqual(loaded?.activeSeat, .yellow)
         XCTAssertEqual(loaded?.pendingRolls, [6, 4])

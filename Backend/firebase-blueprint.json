@@ -1,0 +1,89 @@
+{
+  "entities": {
+    "PublicUser": {
+      "title": "PublicUser",
+      "description": "PII-free discoverable player profile displayed on leaderboards, rooms, and clubs.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "photoURL": { "type": "string" },
+        "trophies": { "type": "integer" },
+        "wins": { "type": "integer" },
+        "countryCode": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "trophies", "wins", "countryCode"]
+    },
+    "PrivateUserVault": {
+      "title": "PrivateUserVault",
+      "description": "Owner-only economy, passes, and 8-slot cosmetic loadout.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "coins": { "type": "integer" },
+        "gems": { "type": "integer" },
+        "fusionShards": { "type": "integer" },
+        "ownedPassIds": { "type": "array", "items": { "type": "string" } },
+        "ownedCosmeticIds": { "type": "array", "items": { "type": "string" } },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "coins", "gems"]
+    },
+    "MatchRoom": {
+      "title": "MatchRoom",
+      "description": "Live multiplayer Ludo room with 7-digit join code.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string" },
+        "roomCode": { "type": "string" },
+        "hostUid": { "type": "string" },
+        "variant": { "type": "string" },
+        "playerCount": { "type": "integer" },
+        "stakeTier": { "type": "string" },
+        "status": { "type": "string" },
+        "memberIds": { "type": "array", "items": { "type": "string" } },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "roomCode", "hostUid", "variant", "playerCount", "status", "memberIds"]
+    },
+    "Club": {
+      "title": "Club",
+      "description": "Social Ludo Club with Royal Rivalries Dragon Raid and Ludo Twist lounge.",
+      "type": "object",
+      "properties": {
+        "clubId": { "type": "string" },
+        "name": { "type": "string" },
+        "tag": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "memberIds": { "type": "array", "items": { "type": "string" } },
+        "dragonBossHP": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["clubId", "name", "tag", "ownerUid", "memberIds", "dragonBossHP"]
+    },
+    "ClubMessage": {
+      "title": "ClubMessage",
+      "description": "Immutable chat or gift message inside a club lounge.",
+      "type": "object",
+      "properties": {
+        "senderUid": { "type": "string" },
+        "senderName": { "type": "string" },
+        "text": { "type": "string" },
+        "giftKind": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderUid", "senderName", "text", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": { "schema": { "$ref": "#/entities/PublicUser" }, "description": "PII-free discoverable player profile." },
+    "/users_private/{userId}": { "schema": { "$ref": "#/entities/PrivateUserVault" }, "description": "Owner-only wallet and cosmetics vault." },
+    "/rooms/{roomId}": { "schema": { "$ref": "#/entities/MatchRoom" }, "description": "Active multiplayer match rooms." },
+    "/clubs/{clubId}": { "schema": { "$ref": "#/entities/Club" }, "description": "Royal social clubs." },
+    "/clubs/{clubId}/messages/{messageId}": { "schema": { "$ref": "#/entities/ClubMessage" }, "description": "Club chat & gift feed." }
+  }
+}

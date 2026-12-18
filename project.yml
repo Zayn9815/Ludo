@@ -8,6 +8,8 @@ options:
 packages:
   LudoCore:
     path: Packages/LudoCore
+  LudoOnlineKit:
+    path: Packages/LudoOnlineKit
 
 settings:
   base:
@@ -32,6 +34,9 @@ targets:
       - path: LudoRoyaleApp/Resources/Audio
         optional: true
         buildPhase: resources
+      - path: LudoRoyaleApp/Resources/Fonts
+        optional: true
+        buildPhase: resources
     settings:
       base:
         PRODUCT_NAME: LudoRoyale
@@ -45,5 +50,6 @@ targets:
           - "@executable_path/Frameworks"
     dependencies:
       - package: LudoCore
+      - package: LudoOnlineKit
     scheme:
       testTargets: []

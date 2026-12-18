@@ -30,8 +30,6 @@ private struct RootContainerView: View {
     let coordinator: AppCoordinator
 
     var body: some View {
-        @Bindable var bindableCoordinator = coordinator
-
         Group {
             if let matchVM = coordinator.activeMatchViewModel {
                 MatchScreenView(viewModel: matchVM, coordinator: coordinator)
@@ -52,8 +50,13 @@ private struct RootContainerView: View {
                 }
             )
         ) {
-            if case .matchSetup(let mode, let variant) = coordinator.presentedSheet {
-                MatchSetupSheet(coordinator: coordinator, initialMode: mode, initialVariant: variant)
+            if case .matchSetup(let mode, let variant, let count) = coordinator.presentedSheet {
+                MatchSetupSheet(
+                    coordinator: coordinator,
+                    initialMode: mode,
+                    initialVariant: variant,
+                    initialPlayerCount: count
+                )
             }
         }
         .sheet(
@@ -72,6 +75,28 @@ private struct RootContainerView: View {
                 EmptyView()
             case .vault:
                 VaultView(coordinator: coordinator)
+            case .fusion:
+                CosmeticFusionView(coordinator: coordinator)
+            case .shop:
+                CollectorShopView(coordinator: coordinator)
+            case .dailyRewards:
+                DailyRewardsView(coordinator: coordinator)
+            case .achievements:
+                AchievementsView(coordinator: coordinator)
+            case .trophyRoad:
+                TrophyRoadView(coordinator: coordinator)
+            case .seasonPass:
+                SeasonPassView(coordinator: coordinator)
+            case .luckyDice:
+                LuckyDiceWheelView(coordinator: coordinator)
+            case .magicPick:
+                MagicPickView(coordinator: coordinator)
+            case .chestOpen(let slot):
+                ChestOpeningTheatreView(coordinator: coordinator, slot: slot)
+            case .onlineHub:
+                OnlineLobbyHubView(coordinator: coordinator)
+            case .clubs:
+                ClubsLoungeView(coordinator: coordinator)
             case .profile:
                 ProfileStatsSheet(coordinator: coordinator)
             case .settings(let inMatch):
