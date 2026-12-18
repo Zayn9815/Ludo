@@ -365,7 +365,7 @@ public struct OfflinePlayerProfile: Codable, Sendable, Equatable {
         guard let reward = DailyRewardDay.sevenDayTrack.first(where: { $0.day == nextDay }) else { return nil }
         dailyStreakDay = nextDay
         totalDailyClaims += 1
-        lastDailyClaimDate = now
+        lastDailyClaimDate = Date(timeIntervalSince1970: floor(now.timeIntervalSince1970))
         coins += reward.coins
         gems += reward.gems
         switch nextDay {
@@ -388,7 +388,7 @@ public struct OfflinePlayerProfile: Codable, Sendable, Equatable {
     public mutating func startUnlockingChest(id: UUID, now: Date = Date()) {
         guard let idx = chestSlots.firstIndex(where: { $0.id == id }) else { return }
         if chestSlots[idx].unlockStartedAt == nil {
-            chestSlots[idx].unlockStartedAt = now
+            chestSlots[idx].unlockStartedAt = Date(timeIntervalSince1970: floor(now.timeIntervalSince1970))
         }
     }
 

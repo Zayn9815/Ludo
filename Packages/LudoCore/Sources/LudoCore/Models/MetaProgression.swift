@@ -99,7 +99,7 @@ public struct ChestSlotItem: Codable, Sendable, Identifiable, Equatable {
     ) {
         self.id = id
         self.tier = tier
-        self.unlockStartedAt = unlockStartedAt
+        self.unlockStartedAt = unlockStartedAt.map { Date(timeIntervalSince1970: floor($0.timeIntervalSince1970)) }
         self.customDurationSeconds = customDurationSeconds
     }
 
