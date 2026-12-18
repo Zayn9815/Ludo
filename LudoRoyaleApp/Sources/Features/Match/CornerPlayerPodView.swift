@@ -256,7 +256,7 @@ struct CornerPlayerPodView: View {
                 )
                 .overlay {
                     LudoStarSpeechPodShape(pointerOnLeft: pointerLeft)
-                        .strokeBorder(
+                        .stroke(
                             isActiveTurn ? ArcadePalette.goldBright : Color.white.opacity(0.22),
                             lineWidth: isActiveTurn ? 2.2 : 1.2
                         )

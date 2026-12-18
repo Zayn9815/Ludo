@@ -49,6 +49,9 @@ struct DiceAuraBackLayerView: View {
                 let t = Float(context.date.timeIntervalSinceReferenceDate)
                 let boost: CGFloat = (phase == .rolledSix) ? 1.24 : (phase == .rollingNormal ? 1.08 : 1.0)
                 let pulse: CGFloat = 1.0 + 0.06 * CGFloat(sin(Double(t) * .pi * 2.0 / AnimationTimingSpec.diceAuraIdleCycle))
+                let shaderTime = t * (phase == .rolledSix ? 1.65 : 1.0)
+                let coreColor = colors.core
+                let edgeColor = colors.edge
 
                 Rectangle()
                     .fill(Color.white)
@@ -57,9 +60,9 @@ struct DiceAuraBackLayerView: View {
                         view.colorEffect(
                             ShaderLibrary.dualFireNoise(
                                 .float2(proxy.size),
-                                .float(t * (phase == .rolledSix ? 1.65 : 1.0)),
-                                .color(colors.core),
-                                .color(colors.edge)
+                                .float(shaderTime),
+                                .color(coreColor),
+                                .color(edgeColor)
                             )
                         )
                     }
